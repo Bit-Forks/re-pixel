@@ -5,14 +5,14 @@ change makes a picture take longer, and by how many seconds.
 
 ## Added
 
-- **[docs/speed.md](../speed.md):** one line for each release and each change that touches a model, per computer.
+- **[docs/speed.md](../speed.md):** how long each model takes now, and before and after each change that touches it, per computer.
 - **`cargo xtask speed REPIXEL_CLI [MODEL...]`:** runs a built `repixel-cli` on copies of one sample picture and prints how
-  long the first and each further picture took. It times the written files from outside, so released versions can be
-  measured as well. A model that is not installed is named and passed over. Not part of `cargo xtask ci`.
+  long each picture took, and the loading before the first. It times the written files from outside, so released
+  versions can be measured as well. A model that is not installed is named and passed over. Not part of `cargo xtask ci`.
 
 ## Found with it
 
-On an Apple M5 Pro, on mains power, `main` at `3a6a815` against 0.6.0, after the first picture:
+On an Apple M5 Pro, on mains power, `main` at `3a6a815` against 0.6.0, loading left out:
 
 | | 0.6.0 | `main` |
 |---|---|---|

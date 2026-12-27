@@ -2,9 +2,9 @@
 //! docs/speed.md.
 //!
 //! It runs a built `repixel-cli`, of any version, on copies of one sample picture and takes the time from one written
-//! result to the next, so nothing in the app needs to report it and released versions can be measured too. The first
-//! picture's time has the start, loading the model and choosing its kernels in it; the others are what each further
-//! picture (for the slow models, each further tile) takes. A model that is not installed is named and passed over.
+//! result to the next, so nothing in the app needs to report it and released versions can be measured too. What the first
+//! picture takes longer than the others is the loading: the start, reading the model and choosing its kernels. A model
+//! that is not installed is named and passed over.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -61,12 +61,12 @@ const SUFFIX: &str = "-timed";
 /// Pictures in a run: the first, and three more to take the middle one of.
 const PICTURES: usize = 4;
 
-/// The seconds until the first picture was written, and those each further one took: the middle one, the least and the
-/// most.
+/// The seconds a picture takes once the model is loaded (the middle one, the least and the most), and the loading before
+/// the first.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Times {
-    first: f64,
-    further: f64,
+    each: f64,
+    loading: f64,
     least: f64,
     most: f64,
 }
@@ -86,14 +86,14 @@ pub fn measure(root: &Path, args: impl Iterator<Item = String>) -> Result<(), St
     }
     let version = Command::new(&cli).arg("--version").output().map_err(|e| format!("{}: {e}", cli.display()))?;
     println!("{}, {pictures} pictures a model. Leave the computer alone while this runs.\n", String::from_utf8_lossy(&version.stdout).trim());
-    println!("| Model | First picture | Each further picture | Least to most |\n|---|---|---|---|");
+    println!("| Model | Each picture | Loading, once | Least to most |\n|---|---|---|---|");
     let folder = std::env::temp_dir().join(format!("repixel-speed-{}", std::process::id()));
     for run in RUNS.iter().filter(|r| wanted.is_empty() || wanted.iter().any(|w| w == r.model)) {
         let times = time(run, &cli, &root.join("samples").join(run.sample), &folder, pictures);
         // The folder holds only what `time` put there.
         let _ = std::fs::remove_dir_all(&folder);
         match times {
-            Ok(t) => println!("| {} | {:.1} s | {:.1} s | {:.1} to {:.1} s |", run.model, t.first, t.further, t.least, t.most),
+            Ok(t) => println!("| {} | {:.1} s | {:.1} s | {:.1} to {:.1} s |", run.model, t.each, t.loading, t.least, t.most),
             Err(why) => println!("| {} | not measured: {why} | | |", run.model),
         }
     }
@@ -139,11 +139,11 @@ fn times(start: SystemTime, written: &[SystemTime]) -> Result<Times, String> {
         .map(|(from, to)| to.duration_since(*from).map(|d| d.as_secs_f64()))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| "the results were not written in order")?;
-    let (&first, further) = seconds.split_first().ok_or("nothing was written")?;
-    let mut further = further.to_vec();
-    further.sort_by(f64::total_cmp);
-    match (further.get(further.len() / 2), further.first(), further.last()) {
-        (Some(&middle), Some(&least), Some(&most)) => Ok(Times { first, further: middle, least, most }),
+    let (&first, others) = seconds.split_first().ok_or("nothing was written")?;
+    let mut others = others.to_vec();
+    others.sort_by(f64::total_cmp);
+    match (others.get(others.len() / 2), others.first(), others.last()) {
+        (Some(&each), Some(&least), Some(&most)) => Ok(Times { each, loading: (first - each).max(0.0), least, most }),
         _ => Err("one picture is too few".to_owned()),
     }
 }
@@ -160,12 +160,12 @@ mod tests {
     }
 
     #[test]
-    fn neither_the_first_picture_nor_one_slow_one_counts_for_the_others() {
+    fn neither_the_loading_nor_one_slow_picture_counts_in_the_time_of_each() {
         let steady = written_after(&[60, 70, 80, 90, 100]).unwrap();
-        let slow_first = written_after(&[600, 610, 620, 630, 640]).unwrap();
+        let slow_loading = written_after(&[600, 610, 620, 630, 640]).unwrap();
         let one_slow = written_after(&[60, 70, 120, 130, 140]).unwrap();
-        assert!(slow_first.first > steady.first);
-        assert_eq!((steady.further, steady.further), (slow_first.further, one_slow.further));
+        assert!(slow_loading.loading > steady.loading);
+        assert_eq!((steady.each, steady.each), (slow_loading.each, one_slow.each));
         assert!(one_slow.most > steady.most, "the slow one is still seen");
     }
 }

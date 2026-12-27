@@ -1,70 +1,58 @@
 # Speed
 
-How long each model takes, one line for each release and each change that touches a model, so that one that gets slower
-is seen before people feel it.
+How long each model takes now, and how long it took before and after each change.
 
-## How it is measured
+- **A tile** is one piece of a photo. Fine detail and dust removal work through a photo tile by tile, so a photo with 24
+  tiles takes 24 times as long. Colorize takes about the same time for a picture of any size.
+- **Loading** happens once, before the first picture. It is not part of the other times.
 
-```bash
-cargo xtask speed path/to/repixel-cli             # every installed model
-cargo xtask speed path/to/repixel-cli fine-detail # one model
-```
+## Current speed (0.6.0)
 
-- It runs a release build of `repixel-cli`, of any version, on at least four copies of one sample picture and prints a
-  table.
-- **First** is the time to the first result: the start, loading the model and choosing its kernels are in it. **Further**
-  is the middle time of the pictures after it.
-- The slow models get a part of the picture that is one tile for them, so **further** is also the time of a tile.
-- The pictures and settings are in `xtask/src/speed.rs`. Changing them starts new tables, since the old lines no longer
-  compare.
+| Model | Computer | Time | Loading, once |
+|---|---|---|---|
+| Fine detail | M5 Pro | 11.9 s a tile | about 16 s |
+| Fine detail | RTX 3070 | 45 s a tile (measured 2026-12-11) | about 37 s |
+| Remove dust and scratches | M5 Pro | 16.8 s a tile | about 22 s |
+| Colorize | M5 Pro | 16.9 s a picture | about 21 s |
+| Colorize | RTX 3070 | 180–219 s a picture, loading included (2026-12-25) | |
 
-**When:** before each release, and before a change that touches a model is merged.
+## Before and after each change
 
-**For numbers that can be compared:** the same computer, on mains power (on battery a tile took a quarter longer), with
-nothing else using the graphics card. The same build can differ by about 0.3 s from run to run; when two versions are
-closer than that, run each again. Compare lines of one computer only. A Mac and a PC run different code, so a change can
-slow down one and not the other.
+Newest first. **Before** is RePixel without the change, **after** is with it.
 
-## Fine detail
+| Change | Released in | Model | Computer | Before | After | Difference |
+|---|---|---|---|---|---|---|
+| Shorter pieces of work, for Windows ([PR 56](https://github.com/juansebsol/re-pixel/pull/56)) | not yet | Fine detail | M5 Pro | 11.9 s | 12.3 s | **0.4 s slower** (3%) |
+| | | Remove dust and scratches | M5 Pro | 16.8 s | 17.9 s | **1.1 s slower** (7%) |
+| | | Colorize | M5 Pro | 16.9 s | 17.8 s | **0.9 s slower** (5%) |
+| | | Fine detail | RTX 3070 | 45 s | not measured yet | |
+| Fits cards with 4 GB ([PR 24](https://github.com/juansebsol/re-pixel/pull/24)) | 0.4.0 | Fine detail | RTX 3070 | 45–46 s | 45 s | none; the first tile 40 s faster |
 
-One 256 × 256 part of the sample at 4×, New detail 4: one 1024-px tile. The full version; the light one has not been
-measured.
+PR 56 was not meant to change anything on a Mac. Why it does is not known yet.
 
-| Version | Computer | First | Further | What changed |
-|---|---|---|---|---|
-| 0.2.1 (2026-12-09) | RTX 3070 | 124 s | 47 s | |
-| 0.4.0 (measured 2026-12-11) | RTX 3070 | 82 s | 45 s | Made to fit cards with 4 GB |
-| 0.6.0 | M5 Pro | 27–28 s | 11.9 s | |
-| After 0.6.0 (`3a6a815`) | M5 Pro | 27–28 s | 12.3 s | Shorter pieces of work for Windows. **0.4 s slower on a Mac**, not meant and not explained yet |
+## How to add a change
 
-The lines before 0.6.0 are tiles of a larger picture, timed another way
-([0.2.1](progress/2026-12-09-fine-detail-on-pcs.md),
-[0.4.0](progress/2026-12-11-fine-detail-4gb-card-on-the-rtx-3070.md)).
+1. Before a change that touches a model is merged, build `repixel-cli` in release mode without it and with it.
+2. Run this for both, one after the other, on the same computer:
 
-## Remove dust and scratches
+   ```bash
+   cargo xtask speed path/to/repixel-cli             # every installed model
+   cargo xtask speed path/to/repixel-cli fine-detail # one model
+   ```
 
-One 768 × 768 part of the sample: one tile.
+3. Add a line with the two times and the pull request.
+4. At a release, fill in **Released in**, and bring **Current speed** up to date.
 
-| Version | Computer | First | Further | What changed |
-|---|---|---|---|---|
-| 0.6.0 | M5 Pro | 37–40 s | 16.8 s | |
-| After 0.6.0 (`3a6a815`) | M5 Pro | 38–40 s | 17.9 s | The same change as Fine detail's. **1 s slower on a Mac** |
+The computer must be on mains power (on battery a tile took a quarter longer), with nothing else using the graphics card.
+The same build can differ by about 0.3 s from run to run; when before and after are closer than that, run each again.
 
-## Colorize
-
-The whole sample, 1067 × 1600. A picture of any size takes about as long, since the model colors a small copy of it.
-
-| Version | Computer | First | Further | What changed |
-|---|---|---|---|---|
-| Before 0.6.0 (2026-12-25), timed another way | RTX 3070 | 180–219 s | not measured | |
-| 0.6.0 | M5 Pro | 38 s | 16.9 s | |
-| After 0.6.0 (`3a6a815`) | M5 Pro | 39 s | 17.8 s | The same change as Fine detail's. **0.9 s slower on a Mac** |
+The command enlarges the same part of one sample picture every time, set in `xtask/src/speed.rs`. A Mac and a PC run
+different code, so a change can slow down one and not the other.
 
 ## Not measured yet
 
-With this command: General, Photo, Web photo, Art, Text, Faces, Compression repair and Fine detail's light version on any
-computer, and every model on the RTX 3070. Other measurements, on other pictures and computers, are in
-[hardware-support.md](hardware-support.md).
+General, Photo, Web photo, Art, Text, Faces, Compression repair and Fine detail's light version. Older measurements, on
+other pictures and computers, are in [hardware-support.md](hardware-support.md).
 
 ## Computers
 
