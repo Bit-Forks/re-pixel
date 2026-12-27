@@ -24,9 +24,12 @@ The shorter pieces of work for Windows ([2026-12-25](2026-12-25-fine-detail-whil
 that change is as slow. That note says a Mac is unchanged. Its pictures are, its speed is not. **Why is not known yet:** the
 pieces themselves are off on a Mac.
 
+The other models are as fast as in 0.6.0, each within 0.1 s: General, Art, Photo and its faster version, Web photo, Text,
+Faces and Compression repair. Fine detail's light version, which 0.6.0 does not have, takes 11.1 s a tile.
+
 A second build of 0.6.0, made the same way as the one of `main`, was as fast as the first, so the build is not the reason.
 
 ## Not measured
 
 - Any model on Windows with this command.
-- General, Photo, Web photo, Art, Text, Faces, Compression repair and Fine detail's light version: not installed on this Mac.
+- What the shorter pieces of work cost Fine detail's light version on a Mac: only `main`, with them, was timed.
