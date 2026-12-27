@@ -130,7 +130,8 @@ what is missing.
 | Linux, KDE on Wayland | The app | Runs; models not measured yet |
 | Linux, AMD Radeon RX 7900 XT (community test) | Fine detail | 410 × 531 → 1640 × 2124 (4×) in 429 s |
 
-Full measurements and notes: [docs/hardware-support.md](docs/hardware-support.md).
+Full measurements and notes: [docs/hardware-support.md](docs/hardware-support.md). How the speed changes from release to
+release: [docs/speed.md](docs/speed.md).
 
 ## Command line
 

@@ -21,6 +21,7 @@ pwsh packaging/windows/package.ps1   # on Windows: the .msi and a portable .zip 
 packaging/linux/package.sh           # on Linux: the .tar.gz, .deb and .rpm in dist/release/
 cargo xtask ico                      # the Windows icon, assets/app-icon/repixel.ico, from the app icon
 cargo xtask hicolor                  # the Linux icons, assets/app-icon/hicolor/, from the app icon
+cargo xtask speed path/to/repixel-cli # how long each installed model takes here, for docs/speed.md
 ```
 
 The first build compiles the Craft framework and takes several minutes; later builds are incremental.

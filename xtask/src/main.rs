@@ -8,11 +8,14 @@
 //!   Without FILE it then writes the Windows icon too, as `ico` does. Not part of `ci`.
 //! - `ico`: the Windows icon, `assets/app-icon/repixel.ico`, from `assets/app-icon/repixel-1024.png`. Not part of
 //!   `ci`, which checks that the committed one is up to date.
+//! - `speed [--pictures N] REPIXEL_CLI [MODEL...]`: how long each installed model takes here, for docs/speed.md. Not part
+//!   of `ci`.
 
 mod hicolor;
 mod ico;
 mod icon;
 mod layers;
+mod speed;
 
 use craft_xtask::runner::{self, RunOptions, Step, TestMode};
 use std::path::{Path, PathBuf};
@@ -27,7 +30,8 @@ fn main() -> ExitCode {
         Some("icon") => fit_icon(&root_or_exit()),
         Some("ico") => windows_icon(&root_or_exit()),
         Some("hicolor") => linux_icons(&root_or_exit()),
-        _ => Err("usage: cargo xtask <ci | egui-fork | layers | icon [--frame] PICTURE [FILE] | ico | hicolor>".to_owned()),
+        Some("speed") => speed::measure(&root_or_exit(), std::env::args().skip(2)),
+        _ => Err("usage: cargo xtask <ci | egui-fork | layers | icon [--frame] PICTURE [FILE] | ico | hicolor | speed REPIXEL_CLI [MODEL...]>".to_owned()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
