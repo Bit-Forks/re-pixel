@@ -363,7 +363,7 @@ transformer:
 - A linear layer (`bridge`) before block 35.
 
 The running activations are kept in f32 between blocks, as the publisher's code keeps them. Both engines run it, and on a PC it takes
-turns with the VAE as the full version does. Against the publisher's code (the tests' four reference tiles, bar 42 dB): Candle 50.7–52.5 dB, Burn 49.5–52.1 dB.
+turns with the VAE, in the same short pieces of work, as the full version does. Against the publisher's code (the tests' four reference tiles, bar 42 dB): Candle 50.7–52.5 dB, Burn 49.5–52.1 dB.
 
 In the app it is Fine detail's light version, not a model of its own: one name in the list, and the choice in the download window
 ([progress](../progress/2026-12-26-fine-detail-light.md)).

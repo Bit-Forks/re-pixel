@@ -36,6 +36,7 @@ mod config;
 mod gguf;
 mod klein;
 mod neighborhood;
+mod pieces;
 mod quantize;
 mod resize;
 mod runner;

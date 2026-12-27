@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod klein;
+mod lost;
 
 /// Whether a graphics card Fine detail runs on answers: a hardware one. A software card, which runs on the processor
 /// (GitHub's Linux and Windows runners have one), is skipped: the app does not run Fine detail on it either (on a PC it
@@ -155,6 +156,11 @@ const BAKED: [f64; 26] = [
 /// A model of the published architecture at toy widths: 2 blocks of width 64 (2 heads of 32), an 8 × 8 latent (64-px
 /// tiles), and a VAE of widths 32 and 64. Returns the transformer file's path, its siblings beside it.
 fn synthetic(dir: &Path) -> PathBuf {
+    synthetic_for(dir, 8)
+}
+
+/// [`synthetic`] for a latent of `latent` × `latent`: tiles of eight times that many pixels.
+fn synthetic_for(dir: &Path, latent: usize) -> PathBuf {
     let (width, ff, blocks, time) = (64, 128, 2, 32);
     let mut t = Synth::new();
     for i in 0..blocks {
@@ -181,7 +187,7 @@ fn synthetic(dir: &Path) -> PathBuf {
     let config = serde_json::json!({
         "model_dim": width, "ff_dim": ff, "num_visual_blocks": blocks, "in_visual_dim": 16, "out_visual_dim": 16,
         "time_dim": time, "patch_size": [1, 2, 2], "axes_dims": [8, 12, 12], "baked_timesteps": BAKED,
-        "baked_latent_size": 8, "baked_visual_modulation": true, "visual_cond": false
+        "baked_latent_size": latent, "baked_visual_modulation": true, "visual_cond": false
     });
     std::fs::write(dir.join(CONFIG_FILE), serde_json::to_vec(&config).unwrap()).unwrap();
     transformer
@@ -402,6 +408,33 @@ fn taking_turns_draws_the_same(model: fn(&Path) -> PathBuf) {
         let tile = scene(side);
         assert_eq!(turns.upscale_rgb(&tile, side, level).unwrap(), stays.upscale_rgb(&tile, side, level).unwrap(), "{side}-px tile at strength {level}");
     }
+}
+
+#[test]
+fn a_tile_of_more_tokens_than_one_piece_is_drawn_the_same_taking_turns() {
+    pieces_draw_the_same(|dir| synthetic_for(dir, 72));
+}
+
+#[test]
+fn a_tile_of_more_tokens_than_one_piece_is_drawn_the_same_by_the_light_version() {
+    pieces_draw_the_same(|dir| synthetic_light(dir, 72));
+}
+
+/// Taking turns, the transformer's layers go over the tokens in pieces, which a tile of the toy models above is too small
+/// for: `model` has 36 × 36 tokens, one piece and a shorter one.
+fn pieces_draw_the_same(model: fn(&Path) -> PathBuf) {
+    if !gpu() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let weights = model(dir.path());
+    let draw = |turns: Turns| {
+        let loaded = LoadedDiffusion::load_taking_turns(&weights, true, TransformerEngine::Burn, turns).unwrap();
+        loaded.upscale_rgb(&scene(144), 144, 4).unwrap()
+    };
+    let db = psnr(&draw(Turns::On), &draw(Turns::Off));
+    eprintln!("in pieces: {db:.1} dB from every token at once");
+    assert!(db > 45.0, "only rounding may differ: {db:.1} dB");
 }
 
 #[test]

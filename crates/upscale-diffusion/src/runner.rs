@@ -17,6 +17,7 @@ use craft_ai_features::GpuVendor;
 use cubecl_environment::stream::StreamId;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 /// The largest transformer file the runner opens (the published one is 7.9 GB).
@@ -39,24 +40,61 @@ pub(crate) fn guarded<T>(work: impl FnOnce() -> T) -> Option<T> {
     catch_unwind(AssertUnwindSafe(work)).ok()
 }
 
-/// Said when the GPU layer fails mid-way.
-pub(crate) fn card_failed(what: &str) -> AiError {
-    AiError::new(ErrorKind::Provider, format!("The graphics card stopped while {what}. Try again."))
+/// Waits until the card has done everything handed to it; `what` names that work should it fail.
+pub(crate) fn sync(device: &BurnDevice, what: &str) -> Result<(), Fault> {
+    device.sync().map_err(|e| Fault::Failed(format!("{what}: {e}")))
 }
 
-impl From<Fault> for AiError {
-    fn from(fault: Fault) -> AiError {
-        match fault {
-            Fault::Cancelled => AiError::cancelled(),
-            Fault::Failed(why) => AiError::new(ErrorKind::Provider, format!("The graphics card could not finish the tile: {why}")),
-        }
+/// The values of `x`, read back from the card; `what` says so should it fail.
+pub(crate) fn read<const D: usize>(x: BurnTensor<D>, what: &str) -> Result<Vec<f32>, Fault> {
+    let data = x.try_into_data().map_err(|e| Fault::Failed(format!("{what}: {e}")))?;
+    data.try_into_vec::<f32>().map_err(|e| Fault::Failed(format!("{what}: {e:?}")))
+}
+
+/// Runs a tile's `work` on `device`, turning its failure, or a panic inside Burn, Candle or the GPU layer, into an
+/// error a person can read. `doing` says what it was ("encoding the tile").
+pub(crate) fn on_card<T>(device: &BurnDevice, doing: &str, work: impl FnOnce() -> Result<T, Fault>) -> Result<T, AiError> {
+    match guarded(work) {
+        Some(Ok(done)) => Ok(done),
+        Some(Err(Fault::Cancelled)) => Err(AiError::cancelled()),
+        Some(Err(Fault::Failed(why))) if !lost(device) => Err(AiError::new(ErrorKind::Provider, format!("The graphics card could not finish the tile: {why}"))),
+        _ => Err(card_failed(device, doing)),
     }
+}
+
+/// Said when the GPU layer fails while `doing` something: that it can be tried again, or, where the card is lost, that
+/// it cannot.
+pub(crate) fn card_failed(device: &BurnDevice, doing: &str) -> AiError {
+    if lost(device) { card_lost() } else { AiError::new(ErrorKind::Provider, format!("The graphics card stopped while {doing}. Try again.")) }
+}
+
+/// Whether `device`, which answered before, is lost: Windows resets a card that does not let other work in within
+/// about two seconds, and what a program had open on it then fails until the program is started again. Waiting for the
+/// card reports that alone, not a calculation that went wrong.
+fn lost(device: &BurnDevice) -> bool {
+    !matches!(guarded(|| device.sync()), Some(Ok(())))
+}
+
+/// Said when the card is lost.
+fn card_lost() -> AiError {
+    AiError::new(
+        ErrorKind::Provider,
+        "The graphics card stopped answering, and RePixel cannot use it again until it is restarted. Close RePixel and open it again.",
+    )
+}
+
+/// Said when a model is loaded and no card answers: this computer has none, or it has been lost since it answered.
+pub(crate) fn no_card() -> AiError {
+    if ANSWERED.load(Ordering::Relaxed) { card_lost() } else { AiError::unsupported("No graphics card answered, so this model cannot run here.") }
 }
 
 /// The stream the card check runs on, whichever thread asks. By default cubecl gives each thread a stream of its own,
 /// with memory pools it keeps after the thread ends, so Burn's work here runs on a stream that outlives threads: this
 /// one for the check, and each loaded model's own ([`Lease`]), as repixel-upscale-burn does.
 static PROBE_STREAM: LazyLock<StreamId> = LazyLock::new(StreamId::allocate);
+
+/// Whether a graphics card has answered since the program started ([`graphics_card_answers`]).
+static ANSWERED: AtomicBool = AtomicBool::new(false);
 
 /// The streams of models that have been dropped. A stream keeps its memory pool after its model is gone, so the next
 /// model to load takes one of these before a new one is made: there are never more streams than models loaded at once.
@@ -86,7 +124,7 @@ impl Drop for Lease {
 /// Whether Burn's graphics card answers one small calculation now. A computer without a usable card panics on the
 /// first operation rather than at start-up, so one is tried, guarded.
 pub fn graphics_card_answers() -> bool {
-    PROBE_STREAM
+    let answers = PROBE_STREAM
         .executes(|| {
             guarded(|| {
                 let device = BurnDevice::default();
@@ -94,7 +132,9 @@ pub fn graphics_card_answers() -> bool {
                 probe.sum().into_data().try_into_vec::<f32>().ok().and_then(|v| v.first().copied()) == Some(3.0)
             })
         })
-        .unwrap_or(false)
+        .unwrap_or(false);
+    ANSWERED.fetch_or(answers, Ordering::Relaxed);
+    answers
 }
 
 /// The graphics card this model's Burn work runs on.
@@ -342,7 +382,6 @@ impl LoadedDiffusion {
         if engine == TransformerEngine::Candle && !cfg!(target_os = "macos") {
             return Err(AiError::unsupported("Candle reaches only a Mac's graphics card; elsewhere this model runs on Burn."));
         }
-        let no_card = || AiError::unsupported("No graphics card answered, so this model cannot run here.");
         let candle = match engine {
             TransformerEngine::Candle => Some(candle_core::Device::new_metal(0).map_err(|_| no_card())?),
             TransformerEngine::Burn => None,
@@ -356,11 +395,13 @@ impl LoadedDiffusion {
             let bf16 = candle.is_some() || activations(&burn) == FloatDType::BF16;
             let network = match &candle {
                 Some(candle) => Network::Candle(Box::new(
-                    guarded(|| Transformer::load(&mut transformer_weights, &config, candle, quantize)).ok_or_else(|| card_failed("loading the model"))??,
+                    guarded(|| Transformer::load(&mut transformer_weights, &config, candle, quantize))
+                        .ok_or_else(|| card_failed(&burn, "loading the model"))??,
                 )),
                 None if turns == Turns::On => Network::Waiting(Box::new(HostTransformer::read(&mut transformer_weights, &config, quantize)?)),
                 None => Network::Burn(Box::new(
-                    guarded(|| BurnTransformer::load(&mut transformer_weights, &config, &burn, quantize)).ok_or_else(|| card_failed("loading the model"))??,
+                    guarded(|| BurnTransformer::load(&mut transformer_weights, &config, &burn, quantize))
+                        .ok_or_else(|| card_failed(&burn, "loading the model"))??,
                 )),
             };
             let half = burn.supports_dtype(FloatDType::F16);
@@ -368,7 +409,7 @@ impl LoadedDiffusion {
             // layers in strips; a card that shares the computer's memory makes them whole, which is faster.
             let layers = if matches!(network, Network::Waiting(_)) { Layers::InStrips } else { Layers::Whole };
             let vae = guarded(|| Vae::load(&mut vae_weights, &burn, LATENT_CHANNELS, half, layers))
-                .ok_or_else(|| card_failed("loading the model"))?
+                .ok_or_else(|| card_failed(&burn, "loading the model"))?
                 .map_err(|e| not_this_model(&e))?;
             Ok((network, vae, bf16))
         })?;
@@ -426,14 +467,14 @@ impl LoadedDiffusion {
         let planes: Vec<Vec<f32>> = (0..3).map(|c| rgb.iter().skip(c).step_by(3).map(|v| f32::from(*v) / 255.0).collect()).collect();
         let enlarged: Vec<f32> = planes.iter().flat_map(|p| if scale == 1 { p.clone() } else { bicubic(p, s, s, tile, tile) }).collect();
         progress(2);
-        let latent = guarded(|| self.vae.encode(enlarged, tile, stop)).ok_or_else(|| card_failed("encoding the tile"))??;
+        let device = BurnDevice::default();
+        let latent = on_card(&device, "encoding the tile", || self.vae.encode(enlarged, tile, stop))?;
         let lq: Vec<f32> = latent.iter().map(|v| v * SCALING).collect();
         progress(15);
-        let velocity = guarded(|| self.transformer.velocity(&lq, row, stop, &|i, n| progress(15 + (60 * i / n.max(1)) as u8)))
-            .ok_or_else(|| card_failed("running the model"))??;
+        let velocity = on_card(&device, "running the model", || self.transformer.velocity(&lq, row, stop, &|i, n| progress(15 + (60 * i / n.max(1)) as u8)))?;
         let t = t as f32;
         let corrected: Vec<f32> = lq.iter().zip(&velocity).map(|(z, v)| (z - t * v) / SCALING).collect();
-        let decoded = guarded(|| self.vae.decode(corrected, self.config.baked_latent_size, stop)).ok_or_else(|| card_failed("decoding the tile"))??;
+        let decoded = on_card(&device, "decoding the tile", || self.vae.decode(corrected, self.config.baked_latent_size, stop))?;
         // To 8 bits as the publisher's pipeline does: scaled, clamped and truncated.
         let area = tile * tile;
         let mut out = vec![0u8; area * 3];
