@@ -1,6 +1,7 @@
 //! The whole window, headless: the framework's fixture runs `RePixelApp::show` with the runtime installed and
 //! records what is painted. Decoding runs on real background threads, as in the app.
 
+use craft::egui::{Key, Modifiers};
 use craft::settings::{Location, SettingsStore};
 use craft::ui::shell::app::ShellApp as _;
 use craft::ui::testing::Fixture;
@@ -47,12 +48,26 @@ pub(crate) fn window_over(services: Services, settings: Option<SettingsStore<Pre
     // Tall enough for the whole settings column, every section open (the fixture cannot scroll).
     fixture.room(craft::egui::Vec2::new(1440.0, 1800.0));
     let ctx = fixture.ctx().clone();
-    let mut built = RePixelApp::new(Engine::new(services), Tr::english());
-    if let Some(settings) = settings {
-        built = built.with_settings(settings);
-    }
-    *app.borrow_mut() = Some(built.with_host(&ctx));
+    let mut settings = settings.unwrap_or_else(|| SettingsStore::open(Location::Memory).0);
+    // In English on any computer, unless the test chose a language.
+    settings.update(|p| {
+        if p.interface.language == "auto" {
+            p.interface.language = "en".into();
+        }
+    });
+    *app.borrow_mut() = Some(RePixelApp::new(Engine::new(services), Tr::english()).with_settings(settings).with_host(&ctx));
     (fixture, app)
+}
+
+/// Gives the fixture what the app gives its window each frame: the language, for the framework's own words, and the
+/// commands' names.
+fn as_in_the_app(fixture: &mut Fixture, app: &Shared) {
+    let input = app.borrow_mut().as_mut().expect("the app").frame_input();
+    fixture.commands(input.commands);
+    if let Some(host) = input.host {
+        fixture.host(host);
+    }
+    fixture.settle();
 }
 
 pub(crate) fn texts(fixture: &Fixture) -> Vec<String> {
@@ -255,6 +270,44 @@ fn a_chosen_graphics_card_that_is_gone_is_said_and_given_up_in_preferences() {
     fixture.click(&apply).settle();
     assert_eq!(choice(&app), (None, false));
     assert!(!kept.exists(), "the next start is on Automatic too");
+}
+
+/// Preferences → Interface → Language, by keyboard: the whole window changes at once, Preferences too, and changes back.
+#[test]
+fn the_language_changes_while_the_window_is_open() {
+    let (mut fixture, app) = window();
+    let _folder = open_an_image(&mut fixture, &app);
+    run(&app, AppCommands::Preferences);
+    settle_until(&mut fixture, |t| t.iter().any(|s| s == "Language"));
+    let choose = |fixture: &mut Fixture, field: &str, last: Key, apply: &str| {
+        let list = fixture.by_label(field).unwrap_or_else(|| panic!("the list of languages is named {field}: {:?}", texts(fixture)));
+        fixture.click(&list).settle();
+        fixture.key(Key::Home, Modifiers::NONE);
+        fixture.key(last, Modifiers::NONE).key(Key::Enter, Modifiers::NONE).settle();
+        let apply = fixture.by_label(apply).unwrap_or_else(|| panic!("{apply}"));
+        fixture.click(&apply).settle();
+        as_in_the_app(fixture, &app);
+    };
+    choose(&mut fixture, "Language", Key::End, "Apply");
+    let zh = Tr::new("zh-hans");
+    let shown = texts(&fixture);
+    // A setting, a page of the app's own and a section of the window behind.
+    for text in ["Language", "Models", "Presets"] {
+        assert!(shown.contains(&zh.t(text)) && !shown.iter().any(|t| t == text), "{text}: {shown:?}");
+    }
+    fixture.key(Key::Escape, Modifiers::NONE).settle();
+    as_in_the_app(&mut fixture, &app);
+    let tree = fixture.tree();
+    let named = |name: &str| tree.keys().into_iter().any(|k| craft::ui::testing::access::name(tree, k) == Some(name));
+    // Buttons that take their name from a command.
+    for button in ["Fit on Screen", "Zoom In", "Open Images\u{2026}"] {
+        assert!(named(&zh.t(button)) && !named(button), "{button}");
+    }
+    run(&app, AppCommands::Preferences);
+    settle_until(&mut fixture, |t| t.contains(&zh.t("Language")));
+    choose(&mut fixture, &zh.t("Language"), Key::ArrowDown, &zh.t("Apply"));
+    let shown = texts(&fixture);
+    assert!(shown.iter().any(|t| t == "Presets") && !shown.contains(&zh.t("Presets")), "{shown:?}");
 }
 
 #[test]

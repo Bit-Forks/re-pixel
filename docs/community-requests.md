@@ -22,6 +22,7 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 | [8](#8-cuda-on-nvidia-graphics-cards) | CUDA on NVIDIA graphics cards | Graphics cards | 2026-12-13, [GitHub #16](https://github.com/juansebsol/re-pixel/issues/16) | New |
 | [9](#9-save-settings-as-named-presets) | Save settings as named presets | Settings | 2026-12-20 | In progress |
 | [10](#10-an-appimage-for-linux) | An AppImage for Linux | Linux | 2026-12-18, [GitHub #29](https://github.com/juansebsol/re-pixel/issues/29) | New |
+| [11](#11-the-interface-in-other-languages) | The interface in other languages | Interface | 2026-12-27, [GitHub #57](https://github.com/juansebsol/re-pixel/issues/57) | In progress |
 
 ## 1. Choose which graphics card runs the models
 
@@ -205,6 +206,19 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 - **Code:** `packaging/linux/package.sh` and `packaging/linux/test-install.sh`, the `linux` job in
   `.github/workflows/packages.yml`, and `packaging/README.md`.
 - **Status:** New.
+
+## 11. The interface in other languages
+
+- **Asked:** 2026-12-27 in [GitHub #57](https://github.com/juansebsol/re-pixel/issues/57), with a Simplified Chinese
+  translation in [pull request 58](https://github.com/juansebsol/re-pixel/pull/58).
+- **What they want:** the window in Simplified Chinese instead of English only.
+- **Built:** a **Language** choice in Preferences → Interface, with Match System, English and Simplified Chinese
+  ([what changed](progress/2026-12-28-interface-languages.md)). The translations are in this repository
+  ([how to help](translations.md)).
+- **Still needed:** a check of the Chinese by someone who reads it, before a release offers it; then other languages, one
+  at a time.
+- **Code:** `crates/ui-egui/locales/`, `crates/ui-egui/src/tr.rs` and `messages.rs`.
+- **Status:** In progress, for 0.7.0.
 
 ## Adding a request
 

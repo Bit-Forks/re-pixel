@@ -22,8 +22,9 @@ use std::sync::Arc;
 const ICON_PNG: &[u8] = include_bytes!("../../../assets/app-icon/repixel-1024.png");
 
 /// Opens the root window described by `spec` and runs `make`'s app until it closes. The framework's runtime is
-/// installed on eframe's context before `make` runs; an install error ends the run with it.
-pub fn run<A: ShellApp + 'static>(spec: AppSpec, make: impl FnOnce(&Context) -> A + 'static) -> Result<(), String> {
+/// installed on eframe's context before `make` runs; an install error ends the run with it. `language` is the
+/// interface's, for its fonts.
+pub fn run<A: ShellApp + 'static>(spec: AppSpec, language: String, make: impl FnOnce(&Context) -> A + 'static) -> Result<(), String> {
     let mut options = native_options(&spec);
     let exe = std::env::current_exe().ok();
     options.viewport = options.viewport.with_icon(window_icon(exe.as_deref()));
@@ -44,7 +45,7 @@ pub fn run<A: ShellApp + 'static>(spec: AppSpec, make: impl FnOnce(&Context) -> 
             if let Some(decision) = spec.frame {
                 install = install.frame(decision);
             }
-            let fonts = interface_fonts(sys_locale::get_locales());
+            let fonts = interface_fonts(&language, sys_locale::get_locales());
             embed::install(&cc.egui_ctx, install, &fonts).map_err(|error| format!("the runtime could not be installed: {error}"))?;
             let app = make(&cc.egui_ctx);
             log::info!("the window is ready");
@@ -55,14 +56,15 @@ pub fn run<A: ShellApp + 'static>(spec: AppSpec, make: impl FnOnce(&Context) -> 
 }
 
 /// The interface's fonts: egui's own for Latin, Cyrillic and Greek, and the computer's for the other writing systems,
-/// each read when a text on screen first needs it. The interface is in English, but file and folder names are the
-/// user's and can be in any language.
+/// each read when a text on screen first needs it. Whatever language the interface is in, file and folder names are the
+/// user's and can be in any other.
 ///
-/// Chinese, Japanese and Korean share characters that each writes in its own shape. `languages` are the ones the user
-/// reads, most preferred first, and the first of those three picks the shapes. They come from the system's settings:
-/// an app opened from the Dock or the Start menu has no `LANG` to read.
-fn interface_fonts(languages: impl IntoIterator<Item = String>) -> UiFonts<'static> {
-    let fonts = UiFonts::new(&I18nScripts).on_demand(Arc::new(SystemCandidates));
+/// Chinese, Japanese and Korean share characters that each writes in its own shape. An `interface` language that is one
+/// of the three picks its own; otherwise the first of the three among `languages` does, the ones the user reads, most
+/// preferred first. Those come from the system's settings: an app opened from the Dock or the Start menu has no `LANG`
+/// to read.
+pub(crate) fn interface_fonts(interface: &str, languages: impl IntoIterator<Item = String>) -> UiFonts<'static> {
+    let fonts = UiFonts::new(&I18nScripts).on_demand(Arc::new(SystemCandidates)).ui_language(interface);
     match languages.into_iter().find(|language| han(language).is_some()) {
         Some(language) => fonts.os_locale(&language),
         None => fonts,
@@ -143,10 +145,10 @@ mod tests {
     use craft::egui::{CentralPanel, FontId};
     use craft::ui::fonts::{FontCandidates, MAX_SCRIPT_READS};
 
-    /// A context that has drawn `names` with the interface's fonts for a user who reads `languages`.
-    fn drawn(languages: &[&str], names: &[&str]) -> Context {
+    /// A context that has drawn `names` with the fonts of an `interface` language for a user who reads `languages`.
+    fn drawn(interface: &str, languages: &[&str], names: &[&str]) -> Context {
         let ctx = Context::default();
-        interface_fonts(languages.iter().map(|&l| l.to_owned())).install(&ctx);
+        interface_fonts(interface, languages.iter().map(|&l| l.to_owned())).install(&ctx);
         // The fonts are installed by the first frame, and each later one can add a writing system.
         for _ in 0..names.len() + 2 {
             let mut output = ctx.run_ui(RawInput::default(), |ui| {
@@ -167,7 +169,7 @@ mod tests {
         };
         let names = [("Hani", "阳关三叠"), ("Kana", "さくら"), ("Hang", "한국어"), ("Arab", "صورة"), ("Hebr", "תמונה"), ("Thai", "ภาพ")];
         let names: Vec<&str> = names.into_iter().filter(|(script, name)| has_font(script, name)).map(|(_, name)| name).collect();
-        let ctx = drawn(&[], &names);
+        let ctx = drawn("en", &[], &names);
         for name in names {
             assert!(ctx.fonts_mut(|f| name.chars().all(|c| f.has_glyph(&FontId::proportional(14.0), c))), "{name} is missing characters");
         }
@@ -176,14 +178,18 @@ mod tests {
     /// Not on Linux, where one font file holds every region's shapes.
     #[cfg(not(target_os = "linux"))]
     #[test]
-    fn the_users_first_language_written_with_chinese_characters_picks_their_font() {
+    fn the_interface_language_then_the_users_first_picks_the_font_of_chinese_characters() {
         use craft::i18n::Han;
         use craft::ui::fonts::on_demand_registered;
 
-        for (languages, region) in [(["en-US", "zh-Hant-TW", "ja-JP"], Han::Traditional), (["fr-FR", "ja-JP", "zh-Hans-CN"], Han::Japanese)] {
+        for (interface, languages, region) in [
+            ("en", ["en-US", "zh-Hant-TW", "ja-JP"], Han::Traditional),
+            ("en", ["fr-FR", "ja-JP", "zh-Hans-CN"], Han::Japanese),
+            ("zh-hans", ["fr-FR", "ja-JP", "zh-Hans-CN"], Han::Simplified),
+        ] {
             let Some(expected) = SystemCandidates.files("Hani", Some(region)).into_iter().next() else { return };
-            let fonts = on_demand_registered(&drawn(&languages, &["山"]));
-            assert_eq!(fonts.first().map(|(_, file, _)| file), Some(&expected), "{languages:?}");
+            let fonts = on_demand_registered(&drawn(interface, &languages, &["山"]));
+            assert_eq!(fonts.first().map(|(_, file, _)| file), Some(&expected), "{interface} {languages:?}");
         }
     }
 

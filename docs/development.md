@@ -22,6 +22,7 @@ packaging/linux/package.sh           # on Linux: the .tar.gz, .deb and .rpm in d
 cargo xtask ico                      # the Windows icon, assets/app-icon/repixel.ico, from the app icon
 cargo xtask hicolor                  # the Linux icons, assets/app-icon/hicolor/, from the app icon
 cargo xtask speed path/to/repixel-cli # how long each installed model takes here, for docs/speed.md
+cargo xtask texts                    # what each interface language still needs (docs/translations.md)
 ```
 
 The first build compiles the Craft framework and takes several minutes; later builds are incremental.
@@ -93,5 +94,5 @@ taken, so when a graphics driver ends the app the last line names the step. `RUS
 
 - Read `AGENTS.md` (shared Craft rules first, then this repository's section).
 - Add a fragment to `docs/progress/` describing the change; never edit an old fragment.
-- Interface text goes through `Tr::t` with English as the key.
+- Interface text goes through `Tr` in whole sentences, with English as the key ([translations.md](translations.md)).
 - A new command is registered in `repixel-engine` in the same change that implements it.

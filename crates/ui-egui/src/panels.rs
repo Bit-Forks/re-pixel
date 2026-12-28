@@ -112,7 +112,7 @@ fn model_use(model: UpscaleModel) -> &'static str {
 
 /// The ⓘ button at the end of a section's header: its tooltip explains the section, so the panel itself stays short.
 pub(crate) fn about(ui: &mut Ui, tr: &crate::tr::Tr, section: &str, text: &str) {
-    let _ = IconButton::new(IconId::new("info")).label(format!("{} {}", tr.t("About"), tr.t(section))).tooltip(text.to_owned()).show(ui);
+    let _ = IconButton::new(IconId::new("info")).label(tr.with("About {}", &tr.t(section))).tooltip(text.to_owned()).show(ui);
 }
 
 /// The status bar: the zoom and a document readout while an image is shown, the queue position, the last error,
@@ -138,8 +138,8 @@ pub(crate) fn status(ui: &mut Ui, app: &mut RePixelApp) {
     let shown = selected_id.and_then(|id| app.loader.as_ref().and_then(|l| l.shown(id)).map(|_| id));
     let error = app.last_error().map(str::to_owned);
     let ai = match app.upscale() {
-        Availability::Ready { model, devices: Some(devices), .. } => format!("{} {model} \u{b7} {devices}", tr.t("Model:")),
-        Availability::Ready { model, .. } => format!("{} {model}", tr.t("Model:")),
+        Availability::Ready { model, devices: Some(devices), .. } => tr.fill("Model: {model} \u{b7} {devices}", &[("model", model), ("devices", devices)]),
+        Availability::Ready { model, .. } => tr.with("Model: {}", model),
         Availability::Unavailable { .. } => tr.t("AI upscaling unavailable"),
     };
     let notice = app.notice().map(str::to_owned);
@@ -153,7 +153,8 @@ pub(crate) fn status(ui: &mut Ui, app: &mut RePixelApp) {
     let _ = Bar::new(tr.t("Status"), BarKind::Status)
         .trailing(|ui, _| {
             if let Some(job) = &working {
-                let label = if batch { format!("{} \u{b7} {} {}", job_label(&tr, job), unfinished.len() - 1, tr.t("more")) } else { job_label(&tr, job) };
+                let more = unfinished.len() as u64 - 1;
+                let label = if batch { format!("{} \u{b7} {}", job_label(&tr, job), tr.count(more, "{n} more", "{n} more")) } else { job_label(&tr, job) };
                 let output = StatusProgress::new(label, job.state.fraction().filter(|_| matches!(job.state, JobState::Running { total, .. } if total > 0)))
                     .cancel(if batch { tr.t("Stop All") } else { tr.t("Cancel") })
                     .show(ui);
@@ -207,22 +208,22 @@ pub(crate) fn status(ui: &mut Ui, app: &mut RePixelApp) {
 
 /// What a running job is doing, in words: "Enhancing photo.png · tile 3 of 12".
 pub(crate) fn job_label(tr: &crate::tr::Tr, job: &JobEntry) -> String {
-    let verb = match job.kind {
-        JobKind::Enhance => tr.t("Enhancing"),
-        JobKind::Export => tr.t("Exporting"),
-        JobKind::Download => tr.t("Downloading"),
+    let doing = match job.kind {
+        _ if job.cancel_requested => return tr.with("Stopping {}", &job.name),
+        JobKind::Enhance => tr.with("Enhancing {}", &job.name),
+        JobKind::Export => tr.with("Exporting {}", &job.name),
+        JobKind::Download => tr.with("Downloading {}", &job.name),
     };
     match job.state {
-        _ if job.cancel_requested => format!("{} {}", tr.t("Stopping"), job.name),
         JobState::Running { done, total } if total > 0 && job.kind == JobKind::Enhance => {
-            let mut line = format!("{verb} {} \u{b7} {} {} / {total}", job.name, tr.t("tile"), done.min(total));
-            if let Some(left) = job.seconds_left.filter(|_| done < total) {
-                line.push_str(&format!(" \u{b7} {} {} {}", tr.t("about"), duration_text(tr, left), tr.t("left")));
+            let tile = tr.fill("tile {done} / {total}", &[("done", &done.min(total).to_string()), ("total", &total.to_string())]);
+            match job.seconds_left.filter(|_| done < total) {
+                Some(left) => format!("{doing} \u{b7} {tile} \u{b7} {}", tr.with("about {} left", &duration_text(tr, left))),
+                None => format!("{doing} \u{b7} {tile}"),
             }
-            line
         }
-        JobState::Queued => format!("{verb} {} \u{b7} {}", job.name, tr.t("waiting")),
-        _ => format!("{verb} {}", job.name),
+        JobState::Queued => format!("{doing} \u{b7} {}", tr.t("waiting")),
+        _ => doing,
     }
 }
 
@@ -230,21 +231,21 @@ pub(crate) fn job_label(tr: &crate::tr::Tr, job: &JobEntry) -> String {
 pub(crate) fn duration_text(tr: &crate::tr::Tr, seconds: f32) -> String {
     let s = seconds.max(0.0).round() as u64;
     match s {
-        0..90 => format!("{s} {}", tr.t("s")),
-        90..5400 => format!("{} {}", (s + 30) / 60, tr.t("min")),
-        _ => format!("{} {} {} {}", s / 3600, tr.t("h"), (s % 3600 + 30) / 60, tr.t("min")),
+        0..90 => tr.with("{} s", &s.to_string()),
+        90..5400 => tr.with("{} min", &((s + 30) / 60).to_string()),
+        _ => tr.fill("{hours} h {minutes} min", &[("hours", &(s / 3600).to_string()), ("minutes", &((s % 3600 + 30) / 60).to_string())]),
     }
 }
 
 /// The fine-detail strength as assistive technology reads it and the panel shows it: "4 of 8", with the end's word
 /// at either end ("0 of 8, faithful").
 fn creativity_words(tr: &crate::tr::Tr, level: u8) -> String {
-    let of = format!("{level} {} {MAX_CREATIVITY}", tr.t("of"));
-    match level {
-        0 => format!("{of}, {}", tr.t("Faithful").to_lowercase()),
-        l if l >= MAX_CREATIVITY => format!("{of}, {}", tr.t("Inventive").to_lowercase()),
-        _ => of,
-    }
+    let words = match level {
+        0 => "{level} of {most}, faithful",
+        l if l >= MAX_CREATIVITY => "{level} of {most}, inventive",
+        _ => "{level} of {most}",
+    };
+    tr.fill(words, &[("level", &level.to_string()), ("most", &MAX_CREATIVITY.to_string())])
 }
 
 /// What enlarging the selected image with the fine-detail model will take, in a line: "About 3 min · 4 tiles at
@@ -253,7 +254,6 @@ fn creativity_words(tr: &crate::tr::Tr, level: u8) -> String {
 fn estimate_line(tr: &crate::tr::Tr, outcome: &Outcome) -> Option<String> {
     let Outcome::Estimate { tiles, seconds_per_tile, measured, setup_seconds, seconds, .. } = outcome else { return None };
     let (total, tile) = ((*seconds)?, (*seconds_per_tile)?);
-    let count = if *tiles == 1 { tr.t("1 tile") } else { format!("{tiles} {}", tr.t("tiles")) };
     let how = if *measured {
         tr.t("measured on this computer")
     } else if cfg!(target_os = "macos") {
@@ -261,34 +261,36 @@ fn estimate_line(tr: &crate::tr::Tr, outcome: &Outcome) -> Option<String> {
     } else {
         tr.t("typical on an RTX 3070")
     };
-    let mut line = format!("{} {} \u{b7} {count} {} {} ({how})", tr.t("About"), duration_text(tr, total), tr.t("at about"), duration_text(tr, tile));
-    if *setup_seconds > 0.0 {
-        line.push_str(&format!(" {} {} {}", tr.t("and"), duration_text(tr, *setup_seconds), tr.t("to prepare the model")));
-    }
-    Some(line)
+    let (total, setup) = (duration_text(tr, total), duration_text(tr, *setup_seconds));
+    let tiles = tiles_at(tr, u64::from(*tiles), tile);
+    let words =
+        if *setup_seconds > 0.0 { "About {total} \u{b7} {tiles} ({how}) and {setup} to prepare the model" } else { "About {total} \u{b7} {tiles} ({how})" };
+    Some(tr.fill(words, &[("total", &total), ("tiles", &tiles), ("how", &how), ("setup", &setup)]))
 }
 
 /// What removing dust and scratches takes, once the engine's estimate has it: "About 2 min · 6 tiles at about 20 s".
 fn dust_line(tr: &crate::tr::Tr, outcome: &Outcome) -> Option<String> {
     let Outcome::Estimate { dust: Some(dust), .. } = outcome else { return None };
-    let count = if dust.tiles == 1 { tr.t("1 tile") } else { format!("{} {}", dust.tiles, tr.t("tiles")) };
     Some(match dust.seconds_per_tile {
-        Some(tile) => format!(
-            "{} {} \u{b7} {count} {} {} ({})",
-            tr.t("About"),
-            duration_text(tr, tile * dust.tiles as f32),
-            tr.t("at about"),
-            duration_text(tr, tile),
-            tr.t("measured on this computer")
-        ),
-        None => format!("{count} \u{b7} {}", tr.t("the time left shows as it runs")),
+        Some(tile) => {
+            let total = duration_text(tr, tile * dust.tiles as f32);
+            let tiles = tiles_at(tr, u64::from(dust.tiles), tile);
+            tr.fill("About {total} \u{b7} {tiles} ({how})", &[("total", &total), ("tiles", &tiles), ("how", &tr.t("measured on this computer"))])
+        }
+        None => format!("{} \u{b7} {}", tr.count(u64::from(dust.tiles), "{n} tile", "{n} tiles"), tr.t("the time left shows as it runs")),
     })
+}
+
+/// How many tiles, and how long each takes: "4 tiles at about 40 s".
+fn tiles_at(tr: &crate::tr::Tr, tiles: u64, seconds: f32) -> String {
+    let count = tr.count(tiles, "{n} tile", "{n} tiles");
+    tr.fill("{tiles} at about {time}", &[("tiles", &count), ("time", &duration_text(tr, seconds))])
 }
 
 /// What colorizing takes, once the engine's estimate has it: "About 20 s (measured on this computer)".
 fn colorize_line(tr: &crate::tr::Tr, outcome: &Outcome) -> Option<String> {
     let Outcome::Estimate { colorize: Some(colorize), .. } = outcome else { return None };
-    colorize.seconds.map(|s| format!("{} {} ({})", tr.t("About"), duration_text(tr, s), tr.t("measured on this computer")))
+    colorize.seconds.map(|s| tr.fill("About {total} ({how})", &[("total", &duration_text(tr, s)), ("how", &tr.t("measured on this computer"))]))
 }
 
 /// The body under a drop target for files and folders: the main column (the viewport, the view bar under it and the
@@ -434,11 +436,11 @@ fn view_bar(ui: &mut Ui, app: &mut RePixelApp) {
             let out = Segmented::new(tr.t("Compare"), Bind::given(current), &entries).enabled(has_image).show(ui);
             comparison = out.events.committed().copied();
             Divider::vertical().show(ui);
-            if IconButton::command(IconId::new("maximize_2"), ViewCommands::FitOnScreen).enabled(has_image).show(ui).clicked() {
+            if IconButton::command(IconId::new("maximize_2"), ViewCommands::FitOnScreen).label(tr.t("Fit on Screen")).enabled(has_image).show(ui).clicked() {
                 fit = true;
             }
             if let Some(document) = document {
-                zoom_row(ui, &tr.t("Zoom"), &mut view, document);
+                zoom_row(ui, &tr, &mut view, document);
             }
             Divider::vertical().show(ui);
             // At the end nearest the side panel, as the image list's arrow is at the start.
@@ -462,8 +464,7 @@ fn view_bar(ui: &mut Ui, app: &mut RePixelApp) {
                 open = Some(true);
             }
             if count > 0 {
-                let noun = if count == 1 { tr.t("image") } else { tr.t("images") };
-                let _ = Text::new(format!("{count} {noun}")).shade(Shade::Muted).show(ui);
+                let _ = Text::new(tr.count(count as u64, "{n} image", "{n} images")).shade(Shade::Muted).show(ui);
             }
         });
     *app.viewport.view_mut() = view;
@@ -490,20 +491,20 @@ fn view_bar(ui: &mut Ui, app: &mut RePixelApp) {
 /// The framework's `NavigatorZoomRow` also has a typed zoom field, but that field keeps Tab, Shift+Tab and Escape (its
 /// Tab rewrites the typed number and stays), so keyboard focus could never pass it to the settings column. Typed
 /// zooms go to the status bar's zoom field, which lets Tab move on.
-fn zoom_row(ui: &mut Ui, label: &str, view: &mut CanvasView, document: Size) {
+fn zoom_row(ui: &mut Ui, tr: &crate::tr::Tr, view: &mut CanvasView, document: Size) {
     let env = Env::of(ui);
     let pixels_per_point = env.scale.0;
     let shown = zoom::device(view, pixels_per_point);
     let percent = env.units().zoom_percent(shown * 100.0);
     let _ = Row::new().show(ui, |ui, _| {
-        IconButton::command(IconId::new("minus"), ViewCommands::ZoomOut).show(ui);
+        IconButton::command(IconId::new("minus"), ViewCommands::ZoomOut).label(tr.t("Zoom Out")).show(ui);
         let mut device = shown;
         let range = ZoomLadder::min(document).min(shown)..=ZoomLadder::MAX.max(shown);
-        let _ = Slider::new(Bind::bound(&mut device), range).scale(SliderScale::Log).label(label.to_owned()).value_text(percent.clone()).show(ui);
+        let _ = Slider::new(Bind::bound(&mut device), range).scale(SliderScale::Log).label(tr.t("Zoom")).value_text(percent.clone()).show(ui);
         if device != shown {
             *view = zoom::with_device(view, device, document, pixels_per_point);
         }
-        IconButton::command(IconId::new("plus"), ViewCommands::ZoomIn).show(ui);
+        IconButton::command(IconId::new("plus"), ViewCommands::ZoomIn).label(tr.t("Zoom In")).show(ui);
     });
 }
 
@@ -531,9 +532,7 @@ pub(crate) fn canvas(ui: &mut Ui, app: &mut RePixelApp) {
     if mode.needs_result() && result.is_none() {
         let released = state.image(id).and_then(|i| i.result.as_ref()).and_then(|r| r.saved_as.clone().filter(|_| !r.in_memory));
         let hint = match released {
-            Some(name) => {
-                format!("{} {name}. {}", tr.t("The result was saved as"), tr.t("It was released from memory to make room; enhance again to compare."))
-            }
+            Some(name) => tr.with("The result was saved as {}. It was released from memory to make room; enhance again to compare.", &name),
             None => tr.t("Enhance this image to compare it with its original."),
         };
         centered(ui, |ui| {
@@ -549,7 +548,7 @@ pub(crate) fn canvas(ui: &mut Ui, app: &mut RePixelApp) {
         return;
     };
     if let Some(error) = loader.error(id) {
-        let error = error.to_owned();
+        let error = tr.message(error);
         centered(ui, |ui| {
             let _ = Text::new(tr.t("This image could not be shown")).role(TypeRole::BodyStrong).show(ui);
             let _ = Text::new(error).shade(Shade::Muted).show(ui);
@@ -590,7 +589,7 @@ pub(crate) fn canvas(ui: &mut Ui, app: &mut RePixelApp) {
     let scene = match (mode, &result) {
         (ComparisonMode::Original, _) | (_, None) => Scene::Single(source),
         (ComparisonMode::Enhanced, Some((image, job))) => Scene::Single(enhanced(&tr, image, *job)),
-        (ComparisonMode::Split, Some((image, job))) => Scene::Split { source, result: enhanced(&tr, image, *job) },
+        (ComparisonMode::Split, Some((image, job))) => Scene::Split { source, result: enhanced(&tr, image, *job), divider: tr.t("Split position") },
         (ComparisonMode::SideBySide, Some((image, job))) => Scene::SideBySide { source, result: enhanced(&tr, image, *job) },
     };
     app.viewport.show(ui, id, scene);
@@ -699,7 +698,7 @@ pub(crate) fn queue(ui: &mut Ui, app: &mut RePixelApp) {
                 output: target.map(|t| format!("{t} px")).unwrap_or_default(),
                 model: image.result.as_ref().map_or_else(|| planned.clone(), |r| r.model.clone()),
                 faces: match &image.result {
-                    Some(r) if r.faces > 0 => format!("{} {}", r.faces, tr.t("restored")),
+                    Some(r) if r.faces > 0 => tr.count(u64::from(r.faces), "{n} restored", "{n} restored"),
                     Some(_) => tr.t("None"),
                     None if faces_on => tr.t("On"),
                     None => tr.t("Off"),
@@ -726,7 +725,6 @@ pub(crate) fn queue(ui: &mut Ui, app: &mut RePixelApp) {
     let at = state.selected.and_then(index_of);
     let mut selection = Selection::new(picked.clone(), at, at);
     let remove: Cell<Option<ImageId>> = Cell::new(None);
-    let remove_label = tr.t("Remove");
     let select_label = tr.t("Select {row}");
     // The header's box: checked with every image selected, a dash with some of them.
     let all: Mixed<bool> = match picked.len() {
@@ -762,7 +760,7 @@ pub(crate) fn queue(ui: &mut Ui, app: &mut RePixelApp) {
             }
             let id = row.id;
             let remove = &remove;
-            list_row.cell_field(REMOVE, IconButton::new(IconId::new("trash")).label(format!("{remove_label} {}", row.name)), move |out| {
+            list_row.cell_field(REMOVE, IconButton::new(IconId::new("trash")).label(tr.with("Remove {}", &row.name)), move |out| {
                 if out.clicked() {
                     remove.set(Some(id));
                 }
@@ -855,7 +853,7 @@ pub(crate) fn export_window(ui: &mut Ui, app: &mut RePixelApp) {
     let buttons = [FooterButton::new(tr.t("Export"), DialogRole::Accept).enabled(can_export), FooterButton::new(tr.t("Cancel"), DialogRole::Cancel)];
     let mut open = true;
     let mut choose = false;
-    let title = count_label(&tr, count, "Export 1 image", "Export {} images");
+    let title = tr.count(count as u64, "Export {n} image", "Export {n} images");
     let out = Dialog::new(title).opened(Bind::bound(&mut open)).buttons(buttons).show(ui, |ui, _| {
         let ExportWindow { prefs, quality } = &mut window;
         let formats = [Entry::new("png", "PNG".to_owned()), Entry::new("jpeg", "JPEG".to_owned())];
@@ -921,12 +919,7 @@ pub(crate) fn export_window(ui: &mut Ui, app: &mut RePixelApp) {
 
 /// What a finished export could not keep, as the panel and the status bar say it.
 pub(crate) fn export_note(tr: &crate::tr::Tr, warning: &str) -> String {
-    format!("{} {}", tr.t("Note:"), tr.t(warning))
-}
-
-/// `one` for a count of one, otherwise `many` with the count in place of `{}`: "Export 1 image", "Export 3 images".
-fn count_label(tr: &crate::tr::Tr, count: usize, one: &str, many: &str) -> String {
-    if count == 1 { tr.t(one) } else { tr.t(many).replace("{}", &count.to_string()) }
+    tr.with("Note: {}", &tr.message(warning))
 }
 
 /// How far the Enhance button sits from the viewport's corner, in points.
@@ -943,14 +936,14 @@ fn enhance_button(ui: &mut Ui, app: &mut RePixelApp, viewport: Rect) {
     }
     let enhancing = state.selection.iter().any(|id| state.active_job(*id, JobKind::Enhance).is_some());
     let (can_run, can_cancel) = (app.command_enabled(EnhanceCommands::Run), app.command_enabled(EnhanceCommands::Cancel));
+    let label = if count == 1 { tr.t("Enhance this image") } else { tr.count(count as u64, "Enhance {n} image", "Enhance {n} images") };
     let mut clicked = None;
     ui.scope_builder(UiBuilder::new().max_rect(viewport.shrink(CORNER_INSET)).layout(Layout::bottom_up(Align::Max)), |ui| {
         if enhancing {
             if Button::command(EnhanceCommands::Cancel).enabled(can_cancel).show(ui).clicked() {
                 clicked = Some(EnhanceCommands::Cancel);
             }
-        } else if Button::new(count_label(&tr, count, "Enhance this image", "Enhance {} images")).variant(Variant::PRIMARY).enabled(can_run).show(ui).clicked()
-        {
+        } else if Button::new(label.clone()).variant(Variant::PRIMARY).enabled(can_run).show(ui).clicked() {
             clicked = Some(EnhanceCommands::Run);
         }
     });
@@ -985,7 +978,9 @@ fn row_status(tr: &crate::tr::Tr, image: &ImageEntry, jobs: &[JobEntry], undecod
     let mine: Vec<&JobEntry> = jobs.iter().filter(|j| j.image == Some(image.id)).collect();
     if let Some(job) = mine.iter().rev().find(|j| !j.state.is_final()) {
         return match (job.kind, &job.state) {
-            (JobKind::Enhance, JobState::Running { done, total }) if *total > 0 => format!("{} {}/{total}", tr.t("Tile"), (*done).min(*total)),
+            (JobKind::Enhance, JobState::Running { done, total }) if *total > 0 => {
+                tr.fill("Tile {done}/{total}", &[("done", &(*done).min(*total).to_string()), ("total", &total.to_string())])
+            }
             (JobKind::Enhance, JobState::Running { .. }) => tr.t("Working"),
             (JobKind::Enhance, _) => tr.t("Waiting"),
             (JobKind::Export, _) => tr.t("Saving"),
@@ -1160,7 +1155,7 @@ struct ModelRow {
 /// Why a model's last download failed, when it did.
 fn download_failure(ui: &mut Ui, tr: &crate::tr::Tr, job: Option<&JobEntry>) {
     if let Some(JobEntry { state: JobState::Failed { message }, .. }) = job {
-        let _ = Text::new(format!("{} {message}", tr.t("Download failed:"))).show(ui);
+        let _ = Text::new(tr.with("Download failed: {}", &tr.message(message))).show(ui);
     }
 }
 
@@ -1173,13 +1168,12 @@ pub(crate) fn download_progress(ui: &mut Ui, tr: &crate::tr::Tr, job: &JobEntry)
     let line = match job.state {
         // Downloads count KiB.
         JobState::Running { done, total } if total > 0 => format!(
-            "{} {} \u{b7} {} / {}",
-            tr.t("Downloading"),
-            job.name,
+            "{} \u{b7} {} / {}",
+            tr.with("Downloading {}", &job.name),
             crate::app::size_text(u64::from(done) * 1024),
             crate::app::size_text(u64::from(total) * 1024)
         ),
-        _ => format!("{} {}", tr.t("Downloading"), job.name),
+        _ => tr.with("Downloading {}", &job.name),
     };
     let _ = Text::new(line).shade(Shade::Muted).show(ui);
 }
@@ -1487,7 +1481,7 @@ fn crop_settings(ui: &mut Ui, app: &mut RePixelApp, id: ImageId, picture: repixe
                     });
                 }
                 if !orientation.is_identity() {
-                    let _ = Text::new(format!("{} {}", tr.t("Now"), tr.t(turned_words(orientation)))).shade(Shade::Muted).show(ui);
+                    let _ = Text::new(tr.with("Now {}", &tr.t(turned_words(orientation)))).shade(Shade::Muted).show(ui);
                 }
                 // Straighten: a fine turn either way from level, on a slider centred on 0; the buttons beside it and
                 // the arrow keys move it a tenth of a degree, the field takes an exact angle.
@@ -1540,7 +1534,7 @@ fn crop_settings(ui: &mut Ui, app: &mut RePixelApp, id: ImageId, picture: repixe
             let _ = Section::new(tr.t("Crop size")).id_salt(("repixel-crop-size", opened)).initially_open(false).show(ui, |ui, _| {
                 let _ = Text::new(format!("{size} px")).role(TypeRole::Title).show(ui);
                 if let Some(enlarged) = enlarged {
-                    let _ = Text::new(format!("{} {enlarged} px", tr.t("Enlarges to"))).shade(Shade::Muted).show(ui);
+                    let _ = Text::new(tr.with("Enlarges to {} px", &enlarged.to_string())).shade(Shade::Muted).show(ui);
                 }
                 // The frame's place and size in pixels, two to a row.
                 let mut committed = false;
@@ -1670,7 +1664,7 @@ fn settings(ui: &mut Ui, app: &mut RePixelApp) {
             let name = if connection == model { model.clone() } else { format!("{model} \u{b7} {connection}") };
             (name, None)
         }
-        Availability::Unavailable { reason } => (tr.t("No model available"), Some(reason.clone())),
+        Availability::Unavailable { reason } => (tr.t("No model available"), Some(tr.message(reason))),
     };
     // Each model: whether it is installed, its download's size, and its latest download job.
     let latest_download_of = |models: &[DownloadModel]| {
@@ -1780,13 +1774,13 @@ fn settings(ui: &mut Ui, app: &mut RePixelApp) {
                 }
                 if waiting > 1 {
                     let _ = Row::new().show(ui, |ui, _| {
-                        let _ = Text::new(format!("{waiting} {}", tr.t("images to enhance"))).shade(Shade::Muted).show(ui);
+                        let _ = Text::new(tr.count(waiting as u64, "{n} image to enhance", "{n} images to enhance")).shade(Shade::Muted).show(ui);
                         if Button::command(EnhanceCommands::CancelAll).enabled(can_cancel_all).show(ui).clicked() {
                             actions.push(EnhanceCommands::CancelAll);
                         }
                     });
                 }
-                if Button::new(count_label(&tr, export_count, "Export 1 image", "Export {} images"))
+                if Button::new(tr.count(export_count as u64, "Export {n} image", "Export {n} images"))
                     .variant(Variant::PRIMARY)
                     .enabled(can_export)
                     .sizing(Sizing::Fill)
@@ -1799,35 +1793,31 @@ fn settings(ui: &mut Ui, app: &mut RePixelApp) {
                 if let Some(reason) = run_reason.as_ref().filter(|_| selected.is_some() && !can_run && !busy) {
                     let _ = Text::new(reason.clone()).shade(Shade::Muted).show(ui);
                 } else if let Some(JobEntry { state: JobState::Failed { message }, .. }) = &last_enhance {
-                    let _ = Text::new(format!("{} {message}", tr.t("Last attempt failed:"))).show(ui);
+                    let _ = Text::new(tr.with("Last attempt failed: {}", &tr.message(message))).show(ui);
                 }
                 if let Some(result) = selected.as_ref().and_then(|i| i.result.clone()) {
                     let mut line = format!("{} \u{d7} {} \u{b7} {:.1} s", result.width, result.height, result.seconds);
                     if result.detail > 1 {
-                        line.push_str(&format!(" \u{b7} {} {}\u{d7}, {} {}", tr.t("shrunk"), result.detail, result.passes, tr.t("passes")));
+                        let shrunk = tr.with("shrunk {}\u{d7}", &result.detail.to_string());
+                        line.push_str(&format!(" \u{b7} {shrunk}, {}", tr.count(u64::from(result.passes), "{n} pass", "{n} passes")));
                     }
                     if result.faces > 0 {
-                        line.push_str(&format!(" \u{b7} {} {}", result.faces, tr.t(if result.faces == 1 { "face restored" } else { "faces restored" })));
+                        line.push_str(&format!(" \u{b7} {}", tr.count(u64::from(result.faces), "{n} face restored", "{n} faces restored")));
                     }
                     match result.dust_pixels {
                         Some(0) => line.push_str(&format!(" \u{b7} {}", tr.t("no dust or scratches found"))),
-                        Some(pixels) => line.push_str(&format!(" \u{b7} {pixels} {}", tr.t("pixels cleaned"))),
+                        Some(pixels) => line.push_str(&format!(" \u{b7} {}", tr.count(pixels, "{n} pixel cleaned", "{n} pixels cleaned"))),
                         None => {}
                     }
                     let _ = Text::new(line).shade(Shade::Muted).show(ui);
                     // A colorized result says so: nobody knows the colours that were there.
                     if let Some(strength) = result.color_strength {
-                        let colors = format!("{} ({} {strength}%)", tr.t("Colors guessed by a generative model; they are not the original ones"), tr.t("color strength"));
+                        let colors = tr.with("Colors guessed by a generative model; they are not the original ones (color strength {}%)", &strength.to_string());
                         let _ = Text::new(colors).shade(Shade::Muted).show(ui);
                     }
                     // A generative result says so: its detail was drawn, not recovered.
                     if let Some(level) = result.creativity {
-                        let drawn = format!(
-                            "{} ({} {})",
-                            tr.t("Detail drawn by a generative model; it was not in the original"),
-                            tr.t("New detail"),
-                            creativity_words(&tr, level)
-                        );
+                        let drawn = tr.with("Detail drawn by a generative model; it was not in the original (New detail {})", &creativity_words(&tr, level));
                         let _ = Text::new(drawn).shade(Shade::Muted).show(ui);
                     }
                     if !result.in_memory {
@@ -1836,13 +1826,13 @@ fn settings(ui: &mut Ui, app: &mut RePixelApp) {
                 }
                 match &last_export {
                     Some(JobEntry { state: JobState::Finished, output: Some(name), warnings, .. }) => {
-                        let _ = Text::new(format!("{} {name}", tr.t("Saved as"))).shade(Shade::Muted).show(ui);
+                        let _ = Text::new(tr.with("Saved as {}", name)).shade(Shade::Muted).show(ui);
                         for warning in warnings {
                             let _ = Text::new(export_note(&tr, warning)).show(ui);
                         }
                     }
                     Some(JobEntry { state: JobState::Failed { message }, .. }) => {
-                        let _ = Text::new(format!("{} {message}", tr.t("Export failed:"))).show(ui);
+                        let _ = Text::new(tr.with("Export failed: {}", &tr.message(message))).show(ui);
                     }
                     _ => {}
                 }
@@ -1854,7 +1844,7 @@ fn settings(ui: &mut Ui, app: &mut RePixelApp) {
             });
             if let Some(crop) = crop {
                 Field::new(tr.t("Crop")).show(ui, |ui, _| {
-                    let _ = Text::new(format!("{} px \u{b7} {} {}, {}", crop.size(), tr.t("from"), crop.x(), crop.y())).show(ui);
+                    let _ = Text::new(tr.fill("{size} px \u{b7} from {x}, {y}", &[("size", &crop.size().to_string()), ("x", &crop.x().to_string()), ("y", &crop.y().to_string())])).show(ui);
                 });
             }
             Field::new(tr.t("Output")).show(ui, |ui, _| {
@@ -1888,8 +1878,7 @@ fn settings(ui: &mut Ui, app: &mut RePixelApp) {
                         match downloading {
                             Some(job) => download_progress(ui, &tr, job),
                             None => {
-                                let size = row.bytes.map(|b| format!(" ({})", crate::app::size_text(b))).unwrap_or_default();
-                                let label = format!("{} {}{size}\u{2026}", tr.t("Download"), tr.t(row.model.label()));
+                                let label = download_label(&tr.with("Download {}", &tr.t(row.model.label())), row.bytes);
                                 if Button::new(label).icon(IconId::new("cloud")).show(ui).clicked() {
                                     edits.download = Some(row.download);
                                 }
@@ -2104,8 +2093,8 @@ fn settings(ui: &mut Ui, app: &mut RePixelApp) {
                     }
                     (UpscaleModel::General, false, Some(job)) if !job.state.is_final() => download_progress(ui, &tr, job),
                     (UpscaleModel::General, false, _) => {
-                        let size = denoise_bytes.map(|b| format!(" ({})", crate::app::size_text(b))).unwrap_or_default();
-                        if Button::new(format!("{}{size}\u{2026}", tr.t("Download Denoise Weights"))).icon(IconId::new("cloud")).show(ui).clicked() {
+                        let label = download_label(&tr.t("Download Denoise Weights"), denoise_bytes);
+                        if Button::new(label).icon(IconId::new("cloud")).show(ui).clicked() {
                             edits.download = Some(DownloadModel::General);
                         }
                     }
@@ -2124,12 +2113,11 @@ fn settings(ui: &mut Ui, app: &mut RePixelApp) {
                     }
                     (Availability::Unavailable { .. }, Some(job)) if !job.state.is_final() => download_progress(ui, &tr, job),
                     (Availability::Unavailable { .. }, _) => {
-                        let size = compression_bytes.map(|b| format!(" ({})", crate::app::size_text(b))).unwrap_or_default();
-                        if Button::new(format!("{}{size}\u{2026}", tr.t("Download Compression Repair Model"))).icon(IconId::new("cloud")).show(ui).clicked() {
+                        if Button::new(download_label(&tr.t("Download Compression Repair Model"), compression_bytes)).icon(IconId::new("cloud")).show(ui).clicked() {
                             edits.download = Some(DownloadModel::Compression);
                         }
                         if let Some(JobEntry { state: JobState::Failed { message }, .. }) = &repair_job {
-                            let _ = Text::new(format!("{} {message}", tr.t("Download failed:"))).show(ui);
+                            let _ = Text::new(tr.with("Download failed: {}", &tr.message(message))).show(ui);
                         }
                     }
                 }
@@ -2168,7 +2156,7 @@ fn settings(ui: &mut Ui, app: &mut RePixelApp) {
                         edits.download = Some(DownloadModel::Faces);
                     }
                     if let Some(JobEntry { state: JobState::Failed { message }, .. }) = &download {
-                        let _ = Text::new(format!("{} {message}", tr.t("Download failed:"))).show(ui);
+                        let _ = Text::new(tr.with("Download failed: {}", &tr.message(message))).show(ui);
                     }
                 }
             });
@@ -2237,12 +2225,17 @@ fn restoring(dust: DustRemoval, colorize: Colorize, only: bool) -> (Option<DustR
     (Some(dust_step(dust != DustRemoval::Off, only)), Some(colorize_step(colorize != Colorize::Off, only)))
 }
 
+/// A download button's label: what it downloads and its size, "Download Photo (140 MB)…".
+pub(crate) fn download_label(what: &str, bytes: Option<u64>) -> String {
+    let size = bytes.map(|b| format!(" ({})", crate::app::size_text(b))).unwrap_or_default();
+    format!("{what}{size}\u{2026}")
+}
+
 /// The dust and color model's download, and why the last one failed. Returns whether it was asked for.
 fn dust_download(ui: &mut Ui, tr: &crate::tr::Tr, bytes: Option<u64>, last: Option<&JobEntry>) -> bool {
-    let size = bytes.map(|b| format!(" ({})", crate::app::size_text(b))).unwrap_or_default();
-    let asked = Button::new(format!("{}{size}\u{2026}", tr.t("Download Dust and Color Model"))).icon(IconId::new("cloud")).show(ui).clicked();
+    let asked = Button::new(download_label(&tr.t("Download Dust and Color Model"), bytes)).icon(IconId::new("cloud")).show(ui).clicked();
     if let Some(JobEntry { state: JobState::Failed { message }, .. }) = last {
-        let _ = Text::new(format!("{} {message}", tr.t("Download failed:"))).show(ui);
+        let _ = Text::new(tr.with("Download failed: {}", &tr.message(message))).show(ui);
     }
     asked
 }
@@ -2341,7 +2334,7 @@ fn image_facts(app: &RePixelApp) -> Option<Facts> {
     let decoded = app.loader.as_ref().and_then(|l| l.shown(image.id)).map(|s| (s.image.color.clone(), s.image.warnings.clone()));
     let mut format = image.format.to_uppercase();
     if let Some(bits) = image.bits_per_sample {
-        format.push_str(&format!(" \u{b7} {bits}-bit"));
+        format.push_str(&format!(" \u{b7} {}", tr.with("{}-bit", &bits.to_string())));
     }
     if let Some(model) = &image.color_model {
         format.push_str(&format!(" \u{b7} {model}"));
@@ -2360,7 +2353,7 @@ fn image_facts(app: &RePixelApp) -> Option<Facts> {
             ColorHandling::AssumedSrgb => tr.t("No profile; shown as sRGB"),
             ColorHandling::AlreadySrgb => tr.t("sRGB"),
             ColorHandling::Converted => tr.t("Embedded profile, converted to sRGB for display"),
-            ColorHandling::NotApplied(why) => format!("{} {why}", tr.t("Profile not applied:")),
+            ColorHandling::NotApplied(why) => tr.with("Profile not applied: {}", &tr.message(&why)),
         };
         (color, warnings)
     });

@@ -35,9 +35,9 @@ pub(crate) fn name(version: FineDetailVersion) -> &'static str {
 /// What a version is good for, or why it cannot be chosen here.
 fn about(tr: &Tr, offered: &Offered<'_>) -> String {
     if let Some(needs) = offered.needs.filter(|n| n.short_of_memory) {
-        let wanted = tr.t("Needs {} GB of memory").replace("{}", &(needs.memory >> 30).to_string());
-        let Some(here) = needs.memory_here else { return wanted };
-        return format!("{wanted}; {}", tr.t("this computer has {} GB").replace("{}", &whole_gb(here).to_string()));
+        let wanted = (needs.memory >> 30).to_string();
+        let Some(here) = needs.memory_here else { return tr.with("Needs {} GB of memory", &wanted) };
+        return tr.fill("Needs {wanted} GB of memory; this computer has {here} GB", &[("wanted", &wanted), ("here", &whole_gb(here).to_string())]);
     }
     match offered.version {
         FineDetailVersion::Full => tr.t("The most detail."),

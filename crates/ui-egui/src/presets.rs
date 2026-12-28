@@ -1,8 +1,8 @@
 //! Presets in the settings column: the section that chooses one, saves the settings shown as one, renames and deletes, and
 //! the questions asked before a preset is replaced or deleted.
 
-use crate::app::{RePixelApp, download_title, size_text};
-use crate::panels::{about, download_progress};
+use crate::app::{RePixelApp, download_title};
+use crate::panels::{about, download_label, download_progress};
 use crate::preset_field::PresetField;
 use crate::tr::Tr;
 use craft::behavior::IconId;
@@ -101,9 +101,8 @@ impl View {
         let needs = needs
             .into_iter()
             .map(|(model, reason)| {
-                let size = app.missing_size(model).map(|b| format!(" ({})", size_text(b))).unwrap_or_default();
                 let job = state.jobs.iter().rev().find(|j| j.kind == JobKind::Download && j.name == model.label() && !j.state.is_final()).cloned();
-                Need { model, reason, label: format!("{}{size}\u{2026}", download_title(app.tr(), model, app.only_denoise_missing(model))), job }
+                Need { model, reason, label: download_label(&download_title(app.tr(), model, app.only_denoise_missing(model)), app.missing_size(model)), job }
             })
             .collect();
         View { rows: app.presets().iter().map(|p| (p.name.clone(), p.problem.clone())).collect(), in_use, needs }
@@ -179,7 +178,7 @@ fn picker(ui: &mut Ui, tr: &Tr, view: &View, shown: &mut Shown, busy: bool, edit
         for (name, problem) in &view.rows {
             let checked = in_use.is_some_and(|p| p.name == *name);
             let mut row = match problem {
-                Some(why) => MenuItem::new(format!("{name} ({})", tr.t("cannot be used"))).detail(why.clone()),
+                Some(why) => MenuItem::new(tr.with("{} (cannot be used)", name)).detail(tr.message(why)),
                 None => MenuItem::new(name.clone()),
             }
             .check(checked)
@@ -274,13 +273,13 @@ pub(crate) fn apply_edits(app: &mut RePixelApp, edits: Edits) {
 fn apply(app: &mut RePixelApp, name: String) {
     match app.preset_command(Command::PresetsApply { name }) {
         Ok(Outcome::PresetApplied { name, needs, .. }) => {
-            app.tell(format!("{} {name}", app.tr().t("Applied preset")));
+            app.tell(app.tr().with("Applied preset {}", &name));
             app.keep_preset_needs(name, needs);
         }
         Ok(_) => {}
         Err(EngineError::PresetRefused { name, reason }) => app.preset_ask = Some(Ask::Refused { name, reason }),
         Err(e) => {
-            app.refuse(e.to_string());
+            app.refuse(app.tr().message(&e.to_string()));
             app.refresh_presets();
         }
     }
@@ -301,8 +300,8 @@ pub(crate) fn show(ui: &mut Ui, app: &mut RePixelApp) {
 fn save(app: &mut RePixelApp, name: String, replace: bool) {
     match app.preset_command(Command::PresetsSave { name: name.clone(), replace }) {
         Ok(Outcome::PresetSaved { name, kept, .. }) => {
-            let saved = if kept { "Saved preset" } else { "Saved preset, until RePixel closes:" };
-            app.tell(format!("{} {name}", app.tr().t(saved)));
+            let saved = if kept { "Saved preset {}" } else { "Saved preset, until RePixel closes: {}" };
+            app.tell(app.tr().with(saved, &name));
             close_name(app);
         }
         Ok(_) => close_name(app),
@@ -314,7 +313,7 @@ fn save(app: &mut RePixelApp, name: String, replace: bool) {
 fn rename_to(app: &mut RePixelApp, from: String, to: String) {
     match app.preset_command(Command::PresetsRename { name: from, to: to.clone() }) {
         Ok(_) => {
-            app.tell(format!("{} {}", app.tr().t("Renamed the preset to"), to.trim()));
+            app.tell(app.tr().with("Renamed the preset to {}", to.trim()));
             close_name(app);
         }
         Err(e) => refuse_name(app, &e),
@@ -329,7 +328,7 @@ fn close_name(app: &mut RePixelApp) {
 
 /// Says why the name was not taken, under it while it is being typed.
 fn refuse_name(app: &mut RePixelApp, why: &EngineError) {
-    let why = why.to_string();
+    let why = app.tr().message(&why.to_string());
     match &mut app.drafts.presets.naming {
         Some(naming) => {
             naming.refused = Some(why.clone());
@@ -341,7 +340,7 @@ fn refuse_name(app: &mut RePixelApp, why: &EngineError) {
 
 fn replace_window(ui: &mut Ui, app: &mut RePixelApp, name: String, taken: String) -> Option<Ask> {
     let tr = app.tr().clone();
-    let question = tr.t("Replace what the preset \u{201c}{}\u{201d} holds with the settings shown now?").replace("{}", &taken);
+    let question = tr.with("Replace what the preset \u{201c}{}\u{201d} holds with the settings shown now?", &taken);
     let answers = [FooterButton::new(tr.t("Replace"), DialogRole::Destructive), FooterButton::new(tr.t("Cancel"), DialogRole::Cancel)];
     match ask(ui, "repixel-replace-preset", Prompt::new(tr.t("Replace Preset"), question).answers(answers)) {
         Some(REPLACE) => save(app, name, true),
@@ -354,7 +353,7 @@ fn replace_window(ui: &mut Ui, app: &mut RePixelApp, name: String, taken: String
 
 fn delete_window(ui: &mut Ui, app: &mut RePixelApp, name: String) -> Option<Ask> {
     let tr = app.tr().clone();
-    let question = tr.t("Delete the preset \u{201c}{}\u{201d}? Images keep the settings they got from it.").replace("{}", &name);
+    let question = tr.with("Delete the preset \u{201c}{}\u{201d}? Images keep the settings they got from it.", &name);
     let answers = [FooterButton::new(tr.t("Delete"), DialogRole::Destructive), FooterButton::new(tr.t("Cancel"), DialogRole::Cancel)];
     match ask(ui, "repixel-delete-preset", Prompt::new(tr.t("Delete Preset"), question).answers(answers)) {
         Some(DELETE) => delete(app, name),
@@ -366,9 +365,9 @@ fn delete_window(ui: &mut Ui, app: &mut RePixelApp, name: String) -> Option<Ask>
 
 fn refused_window(ui: &mut Ui, app: &RePixelApp, name: String, reason: String) -> Option<Ask> {
     let tr = app.tr();
-    let what = tr.t("The preset \u{201c}{}\u{201d} cannot be used, so nothing was changed.").replace("{}", &name);
+    let what = tr.with("The preset \u{201c}{}\u{201d} cannot be used, so nothing was changed.", &name);
     let answers = [FooterButton::new(tr.t("Delete Preset\u{2026}"), DialogRole::Alternate), FooterButton::new(tr.t("Close"), DialogRole::Accept)];
-    let prompt = Prompt::new(tr.t("Preset Not Applied"), what).paragraph(format!("{} {reason}.", tr.t("Why:"))).answers(answers).escape(DialogRole::Accept);
+    let prompt = Prompt::new(tr.t("Preset Not Applied"), what).paragraph(tr.with("Why: {}.", &tr.message(&reason))).answers(answers).escape(DialogRole::Accept);
     match ask(ui, "repixel-refused-preset", prompt) {
         Some(DELETE) => Some(Ask::Delete { name }),
         Some(_) => None,
@@ -386,9 +385,9 @@ fn ask(ui: &mut Ui, id: &'static str, prompt: Prompt<'_>) -> Option<usize> {
 
 fn delete(app: &mut RePixelApp, name: String) {
     match app.preset_command(Command::PresetsDelete { name: name.clone() }) {
-        Ok(_) => app.tell(format!("{} {name}", app.tr().t("Deleted preset"))),
+        Ok(_) => app.tell(app.tr().with("Deleted preset {}", &name)),
         Err(e) => {
-            app.refuse(e.to_string());
+            app.refuse(app.tr().message(&e.to_string()));
             app.refresh_presets();
         }
     }

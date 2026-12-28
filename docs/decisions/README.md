@@ -12,3 +12,4 @@ record says so at the top and links its replacement.
 | [0005](0005-viewport-and-import-on-shared-components.md) | Import, viewport, jobs, dialogs and queue on shared Craft components | accepted |
 | [0006](0006-face-model-downloaded-from-its-publisher.md) | The face model is downloaded from its publisher after its terms are accepted | accepted |
 | [0008](0008-choosing-the-models-folder.md) | The models folder setting is the shared download folder; installed models stay where they are | proposed |
+| [0009](0009-translations-in-this-repository.md) | Translations are kept in this repository, in craft-i18n's format | proposed |

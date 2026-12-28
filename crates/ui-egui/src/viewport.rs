@@ -93,8 +93,8 @@ pub(crate) struct Layer<'a> {
 pub(crate) enum Scene<'a> {
     /// One picture at its own pixels.
     Single(Layer<'a>),
-    /// The source stretched over the result's frame, with the result over it right of a divider.
-    Split { source: Layer<'a>, result: Layer<'a> },
+    /// The source stretched over the result's frame, with the result over it right of a divider, which has a name.
+    Split { source: Layer<'a>, result: Layer<'a>, divider: String },
     /// The source and the result in two panes that pan and zoom together.
     SideBySide { source: Layer<'a>, result: Layer<'a> },
 }
@@ -620,7 +620,7 @@ impl Viewport {
                 }
                 ui.advance_cursor_after_rect(room);
             }
-            Scene::Split { source, result } => self.split_view(ui, &source, &result, document, &requests),
+            Scene::Split { source, result, divider } => self.split_view(ui, &source, &result, &divider, document, &requests),
             Scene::SideBySide { source, result } => self.side_by_side(ui, &source, &result, document, &requests),
         }
     }
@@ -646,7 +646,7 @@ impl Viewport {
         }
     }
 
-    fn split_view(&mut self, ui: &mut Ui, source: &Layer<'_>, result: &Layer<'_>, document: Size, requests: &[ViewRequest]) {
+    fn split_view(&mut self, ui: &mut Ui, source: &Layer<'_>, result: &Layer<'_>, divider: &str, document: Size, requests: &[ViewRequest]) {
         let room = ui.available_rect_before_wrap();
         let x = room.left() + self.split * room.width();
         let under = ImageSource { image: source.image, revision: source.revision };
@@ -665,12 +665,12 @@ impl Viewport {
                 let _ = RasterDisplay::new(over_label.clone(), &over).checkerboard(Checker::new()).show_at(ui, rect);
             });
         });
-        self.divider(ui, room, x, &source.label, &result.label);
+        self.divider(ui, room, x, divider, (&source.label, &result.label));
         ui.advance_cursor_after_rect(room);
     }
 
     /// The split divider: dragged, or moved with the arrow keys once focused; it reads as a slider.
-    fn divider(&mut self, ui: &mut Ui, room: Rect, x: f32, left: &str, right: &str) {
+    fn divider(&mut self, ui: &mut Ui, room: Rect, x: f32, name: &str, (left, right): (&str, &str)) {
         let grip = Rect::from_center_size(pos2(x, room.center().y), vec2(12.0, room.height()));
         let response = ui.interact(grip, Id::unique("repixel-split-divider"), Sense::click_and_drag());
         if response.clicked() || response.drag_started() {
@@ -692,7 +692,7 @@ impl Viewport {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
         }
         let value = f64::from(self.split);
-        response.widget_info(|| WidgetInfo::slider(true, value, "Split position"));
+        response.widget_info(|| WidgetInfo::slider(true, value, name));
         let visuals = ui.visuals();
         let stroke = if response.has_focus() || response.dragged() { visuals.selection.stroke } else { visuals.widgets.active.fg_stroke };
         let painter = ui.painter_at(room);
