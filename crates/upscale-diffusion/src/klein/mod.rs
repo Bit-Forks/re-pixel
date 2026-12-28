@@ -17,6 +17,7 @@
 mod network;
 mod sampler;
 
+use crate::device::device;
 use crate::gguf::Gguf;
 use crate::runner::{Lease, card_failed, file_name, graphics_card_answers, guarded, no_card, on_card, tile_in, tile_out};
 use crate::vae::{Layers, Vae};
@@ -208,6 +209,8 @@ pub struct LoadedKlein {
     /// How noisy the picture is before each step, and after the last.
     noise: [f32; sampler::STEPS + 1],
     tile: u32,
+    /// The graphics card the model runs on.
+    device: Device,
     held: u64,
     /// The cubecl stream all of this model's work runs on; the last field, so the networks are dropped before it is
     /// handed back.
@@ -235,7 +238,7 @@ impl LoadedKlein {
         let grid = side / TOKEN_PIXELS;
         let noise = sampler::schedule(grid * grid);
         let stream = Lease::take();
-        let device = Device::default();
+        let device = device();
         let (network, vae) = stream.executes(|| {
             guarded(|| {
                 let texts = [&instructions.remove_dust.tokens, &instructions.colorize.tokens].map(Vec::as_slice);
@@ -252,7 +255,7 @@ impl LoadedKlein {
             return Err(not_this_model(&WeightsError::Config("the transformer and the VAE do not fit each other".to_owned())));
         }
         let held = memory_for(vae_path, tile, turns).unwrap_or(0);
-        Ok(LoadedKlein { network, vae, scale, noise, tile, held, stream })
+        Ok(LoadedKlein { network, vae, scale, noise, tile, device, held, stream })
     }
 
     /// The tile's side in pixels.
@@ -277,8 +280,8 @@ impl LoadedKlein {
         }
         let planes: Vec<f32> = (0..3).flat_map(|c| rgb.iter().skip(c).step_by(3).map(|v| f32::from(*v) / 255.0)).collect();
         progress(1);
-        let device = Device::default();
-        let source = on_card(&device, "encoding the tile", || self.vae.encode(planes, side, stop))?;
+        let device = &self.device;
+        let source = on_card(device, "encoding the tile", || self.vae.encode(planes, side, stop))?;
         let source = sampler::tokens(&source, &self.scale, grid);
         // The noise is drawn as a picture of `patch` channels, and the tokens take it across them.
         let (patch, squares) = (self.scale.mean.len(), grid * grid);
@@ -291,12 +294,12 @@ impl LoadedKlein {
         };
         for step in 0..sampler::STEPS {
             let done = |block: usize| progress(5 + (85 * (step * blocks + block) / (sampler::STEPS * blocks).max(1)) as u8);
-            let velocity = on_card(&device, "running the model", || self.network.velocity(&picture, &source, At { text, step }, stop, &done))?;
+            let velocity = on_card(device, "running the model", || self.network.velocity(&picture, &source, At { text, step }, stop, &done))?;
             let change = self.noise[step + 1] - self.noise[step];
             picture.iter_mut().zip(velocity).for_each(|(x, v)| *x += change * v);
         }
         let latent = sampler::latent(&picture, &self.scale, grid);
-        let decoded = on_card(&device, "decoding the tile", || self.vae.decode(latent, 2 * grid, stop))?;
+        let decoded = on_card(device, "decoding the tile", || self.vae.decode(latent, 2 * grid, stop))?;
         let mut out = vec![0u8; area * 3];
         for (c, plane) in decoded.chunks_exact(area).enumerate().take(3) {
             for (pixel, v) in out.as_chunks_mut::<3>().0.iter_mut().zip(plane) {

@@ -21,6 +21,8 @@ burn = { version = "=0.22.1", default-features = false, features = ["std", "wgpu
 # shared engine runs each tile on a new thread, and cubecl gives each thread a stream with its own memory pool.
 # `persistence` (an embedded database) stays off.
 cubecl-environment = { version = "=0.11.4", default-features = false, features = ["std"] }
+# Burn's GPU layer, at the version Burn takes, only to list the graphics cards by name without opening them.
+cubecl-wgpu = { version = "=0.11.4", default-features = false }
 craft = { workspace = true, features = ["image-codecs"] }
 craft-ai-core = { workspace = true }
 craft-ai-engine = { workspace = true }

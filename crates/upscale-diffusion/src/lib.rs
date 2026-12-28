@@ -33,6 +33,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 mod config;
+mod device;
 mod gguf;
 mod klein;
 mod neighborhood;
@@ -53,7 +54,7 @@ pub use klein::{
 };
 pub use quantize::{Q8_FORMAT, quantize_transformer};
 pub use resize::bicubic;
-pub use runner::{DiffusionRunner, GraphicsCard, LoadedDiffusion, TransformerEngine, Turns, graphics_card, graphics_card_answers};
+pub use runner::{DiffusionRunner, GraphicsCard, LoadedDiffusion, TransformerEngine, Turns, graphics_card, graphics_card_answers, use_graphics_card};
 pub use version::Version;
 pub use weights::WeightsError;
 

@@ -23,6 +23,7 @@
 
 mod blend;
 mod dat;
+mod device;
 mod gfpgan;
 mod net;
 mod plksr;
@@ -30,10 +31,13 @@ mod rrdb;
 mod runner;
 
 pub use blend::{GENERAL_WEIGHTS, WEAK_DENOISE_WEIGHTS, blend_weights};
+pub use burn::prelude::DeviceKind;
+pub use device::{ListedCard, graphics_cards};
 pub use gfpgan::FACE_SIDE;
 pub use net::NetError;
 pub use runner::{
     DatBurnRunner, GfpganBurnRunner, Kind, LoadedBurn, MAX_INPUT_PIXELS, PlksrBurnRunner, RrdbBurnRunner, SrvggBurnRunner, graphics_card_answers,
+    use_graphics_card,
 };
 
 use std::sync::Arc;

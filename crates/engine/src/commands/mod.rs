@@ -229,6 +229,17 @@ pub enum Command {
     /// Goes back to the default models folder. Models in the folder chosen before stay there and keep working.
     #[serde(rename = "models.reset_folder")]
     ModelsResetFolder,
+    /// Reports this computer's graphics cards and which one the models run on. No card is opened. Refused while a model
+    /// may be loading or running.
+    #[serde(rename = "models.card")]
+    ModelsCard,
+    /// Runs the models on the graphics card called `card` (as `models.card` lists it, or a part of its name that only
+    /// one card has), now and at the next start. The card is tried first. A loaded model is loaded again on it.
+    #[serde(rename = "models.set_card")]
+    ModelsSetCard { card: String },
+    /// Leaves the choice of graphics card to RePixel again (Automatic).
+    #[serde(rename = "models.reset_card")]
+    ModelsResetCard,
     /// Sets the viewport's comparison mode.
     #[serde(rename = "view.set_comparison")]
     ViewSetComparison { mode: ComparisonMode },
@@ -628,6 +639,27 @@ pub const COMMANDS: &[CommandInfo] = &[
         needs_selection: false,
     },
     CommandInfo {
+        id: "models.card",
+        summary: "Report this computer's graphics cards and which one the models run on (automatic unless one was chosen)",
+        kind: CommandKind::Query,
+        args: None,
+        needs_selection: false,
+    },
+    CommandInfo {
+        id: "models.set_card",
+        summary: "Choose the graphics card the models run on, by its name or a part only it has; kept for the next start",
+        kind: CommandKind::Change,
+        args: Some(r#"{"card": "<name>"}"#),
+        needs_selection: false,
+    },
+    CommandInfo {
+        id: "models.reset_card",
+        summary: "Go back to the automatic choice of graphics card",
+        kind: CommandKind::Change,
+        args: None,
+        needs_selection: false,
+    },
+    CommandInfo {
         id: "models.status",
         summary: "Report whether AI upscaling can run, and why not when it cannot",
         kind: CommandKind::Query,
@@ -688,6 +720,9 @@ impl Command {
             Command::ModelsFolder => "models.folder",
             Command::ModelsSetFolder { .. } => "models.set_folder",
             Command::ModelsResetFolder => "models.reset_folder",
+            Command::ModelsCard => "models.card",
+            Command::ModelsSetCard { .. } => "models.set_card",
+            Command::ModelsResetCard => "models.reset_card",
             Command::ViewSetComparison { .. } => "view.set_comparison",
             Command::EnhanceSetCreativity { .. } => "enhance.set_creativity",
             Command::EnhanceEstimate => "enhance.estimate",
@@ -800,6 +835,16 @@ pub enum Outcome {
         missing: bool,
         /// Models RePixel runs from another folder, where they stay.
         elsewhere: Vec<ModelElsewhere>,
+    },
+    /// This computer's graphics cards, and which one the models run on.
+    GraphicsCards {
+        /// The cards' names, as `models.set_card` takes them.
+        cards: Vec<String>,
+        /// The card chosen; none for the automatic choice.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        chosen: Option<String>,
+        /// Whether the chosen card is not in this computer now, so the automatic choice is used.
+        missing: bool,
     },
 }
 
@@ -1025,6 +1070,9 @@ mod tests {
             Command::ModelsFolder,
             Command::ModelsSetFolder { path: PathBuf::from("/Volumes/Big/AI models") },
             Command::ModelsResetFolder,
+            Command::ModelsCard,
+            Command::ModelsSetCard { card: "RTX 3070".to_owned() },
+            Command::ModelsResetCard,
             Command::ViewSetComparison { mode: ComparisonMode::Split },
         ]
     }

@@ -3,7 +3,7 @@
 //! in the driver entry whose hardware id names the card's PCI vendor and device, whoever makes the card.
 
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Mutex, PoisonError};
 
 /// The graphics card Burn's work runs on here.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,10 +14,17 @@ pub struct Card {
     pub memory: Option<u64>,
 }
 
-/// This computer's graphics card, read once: `None` where none answers. Opens the card the first time.
+/// What [`this_card`] read, until another card is chosen: the outer `None` when nothing was read yet.
+static CARD: Mutex<Option<Option<Card>>> = Mutex::new(None);
+
+/// Reads the card anew the next time it is asked for: another one was chosen.
+pub(crate) fn forget() {
+    *CARD.lock().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
+/// The graphics card the models run on, read once: `None` where none answers. Opens the card the first time.
 pub(crate) fn this_card() -> Option<Card> {
-    static CARD: OnceLock<Option<Card>> = OnceLock::new();
-    CARD.get_or_init(|| {
+    let read = || {
         // Said before the card is opened: a driver that crashes there ends the app without another word.
         log::info!("opening the graphics card for the models");
         let Some(card) = repixel_upscale_diffusion::graphics_card() else {
@@ -27,8 +34,8 @@ pub(crate) fn this_card() -> Option<Card> {
         let memory = card.pci.and_then(|(vendor, device)| driver_memory(vendor, device));
         log::info!("the models' graphics card is {}", card.name);
         Some(Card { name: card.name, memory })
-    })
-    .clone()
+    };
+    CARD.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(read).clone()
 }
 
 /// The file, beside the fine-detail model's files, that names the graphics card a person chose to run Fine detail on

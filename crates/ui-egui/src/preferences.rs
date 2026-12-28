@@ -1,20 +1,22 @@
 //! What the Preferences window draws beyond the settings file's rows: the Models page and the export folder row.
 //!
 //! The Models page edits where models download to, which is kept in the shared AI store rather than in RePixel's
-//! settings file. It edits a draft; Apply or OK hands the change to the app, which runs it as the engine's
-//! `models.set_folder` or `models.reset_folder` and gives the page what the engine reports back
-//! (docs/decisions/0008-choosing-the-models-folder.md). Reset Section goes back to the default folder.
+//! settings file, and the graphics card they run on, which `repixel-cli` uses too. It edits a draft; Apply or OK hands
+//! the changes to the app, which runs them as the engine's `models.set_folder` or `models.reset_folder`
+//! (docs/decisions/0008-choosing-the-models-folder.md) and `models.set_card` or `models.reset_card`, and gives the page
+//! what the engine reports back. Reset Section goes back to the default folder and the automatic choice of card.
 
 use crate::settings::Prefs;
 use crate::tr::Tr;
 use craft::egui::Ui;
 use craft::host::PickRequest;
 use craft::theme::TypeRole;
-use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft::ui::display::{Shade, Text};
-use craft::ui::form::{Field, Help};
+use craft::ui::form::{Field, FieldGroup, Help};
 use craft::ui::patterns::form_dialogs::PathRow;
 use craft::ui::patterns::preferences::{CustomSettings, PathSetting, SettingsDraft};
+use craft::ui::pickers::Select;
 use craft::ui::runtime::env::Label;
 use repixel_engine::Outcome;
 use std::cell::Cell;
@@ -77,6 +79,37 @@ impl FolderView {
     }
 }
 
+/// This computer's graphics cards and the one the models run on, as the engine reports them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct CardView {
+    /// The cards' names.
+    pub cards: Vec<String>,
+    /// The card chosen; `None` for Automatic.
+    pub chosen: Option<String>,
+    /// Whether the chosen card is not in this computer now.
+    pub missing: bool,
+    /// Why the cards cannot be listed now (a picture is being enhanced).
+    pub waiting: Option<String>,
+    /// Why the last change was refused.
+    pub error: Option<String>,
+}
+
+impl CardView {
+    /// The view of what `models.card` reported.
+    pub(crate) fn of(reported: Result<Outcome, String>) -> Self {
+        match reported {
+            Ok(Outcome::GraphicsCards { cards, chosen, missing }) => CardView { cards, chosen, missing, ..CardView::default() },
+            Ok(_) => CardView::default(),
+            Err(why) => CardView { waiting: Some(why), ..CardView::default() },
+        }
+    }
+
+    /// Whether there is anything to choose: a second card, or a choice to go back on.
+    fn offers_a_choice(&self) -> bool {
+        self.cards.len() > 1 || self.chosen.is_some()
+    }
+}
+
 /// `path` as people read it: the home folder as `~` (on a Mac and Linux), so the part that matters shows.
 pub(crate) fn shown_path(path: &str) -> String {
     let home = std::env::home_dir().map(|home| home.to_string_lossy().into_owned()).filter(|home| !home.is_empty() && !cfg!(windows));
@@ -86,33 +119,87 @@ pub(crate) fn shown_path(path: &str) -> String {
     }
 }
 
-/// Between the Models page and the app: the change asked for on Apply, and the view after the app ran it.
+/// Between the Models page and the app: the changes asked for on Apply, and the views after the app ran them.
 #[derive(Default)]
-pub(crate) struct FolderLink {
-    /// The change the page asked for, taken by the app once the window is drawn.
+pub(crate) struct ModelsLink {
+    /// The change of folder the page asked for, taken by the app once the window is drawn.
     pub change: Cell<Option<FolderChange>>,
     /// What the engine reported after the change, taken by the page on its next pass.
     pub view: Cell<Option<FolderView>>,
+    /// The graphics card the page asked for (the inner `None` for Automatic), taken by the app as `change` is.
+    pub card_change: Cell<Option<Option<String>>>,
+    /// What the engine reported after that change.
+    pub card_view: Cell<Option<CardView>>,
 }
 
 /// The app's part of the Preferences window: the Models page and the export folder row.
 pub(crate) struct AppPreferences {
     tr: Tr,
-    link: Rc<FolderLink>,
+    link: Rc<ModelsLink>,
     view: FolderView,
     /// The models folder in the field; empty for the default.
     draft: String,
+    cards: CardView,
+    /// The graphics card in the list; `None` for Automatic.
+    card_draft: Option<String>,
 }
 
 impl AppPreferences {
-    /// The app's part over `view`, talking to the app through `link`.
-    pub(crate) fn new(tr: Tr, link: Rc<FolderLink>, view: FolderView) -> Self {
-        let draft = view.saved();
-        AppPreferences { tr, link, view, draft }
+    /// The app's part over `view` and `cards`, talking to the app through `link`.
+    pub(crate) fn new(tr: Tr, link: Rc<ModelsLink>, view: FolderView, cards: CardView) -> Self {
+        let (draft, card_draft) = (view.saved(), cards.chosen.clone());
+        AppPreferences { tr, link, view, draft, cards, card_draft }
+    }
+
+    /// The graphics card the models run on: Automatic or one of this computer's, a chosen card that is not there now,
+    /// and why a change was refused. Nothing where there is one card and nothing to choose.
+    fn card_setting(&mut self, ui: &mut Ui) {
+        if let Some(cards) = self.link.card_view.take() {
+            self.card_draft = cards.chosen.clone();
+            self.cards = cards;
+        }
+        let tr = self.tr.clone();
+        let label = tr.t("Graphics card");
+        // A Mac has one graphics card, so there is nothing to wait for.
+        if let Some(why) = self.cards.waiting.as_ref().filter(|_| !cfg!(target_os = "macos")) {
+            Field::new(label.clone()).id_salt("graphics-card").show(ui, |ui, _| {
+                let _ = Text::new(why.clone()).shade(Shade::Muted).show(ui);
+            });
+        }
+        if self.cards.offers_a_choice() {
+            let help = Help::Text(Label::from(tr.t("The card the models run on. Automatic lets RePixel choose, which suits most computers.")));
+            let absent = self.cards.chosen.iter().filter(|_| self.cards.missing).map(|c| (c, format!("{c} ({})", tr.t("not available"))));
+            let named = self.cards.cards.iter().map(|c| (c, c.clone())).chain(absent);
+            let entries: Vec<Entry<Option<String>>> =
+                std::iter::once(Entry::new(None, tr.t("Automatic"))).chain(named.map(|(card, shown)| Entry::new(Some(card.clone()), shown))).collect();
+            let draft = &mut self.card_draft;
+            Field::new(label.clone()).id_salt("graphics-card").help(help).show(ui, |ui, _| {
+                if let Some(picked) = Select::new(label.clone(), Bind::given(draft.clone()), &entries).show(ui).events.landed() {
+                    draft.clone_from(picked);
+                }
+            });
+            if self.cards.missing {
+                let missing = tr.t("The chosen graphics card is not available, so RePixel uses Automatic.");
+                let _ = Text::new(missing).role(TypeRole::BodyStrong).show(ui);
+            }
+        }
+        if let Some(error) = &self.cards.error {
+            let _ = Text::new(error.clone()).role(TypeRole::BodyStrong).show(ui);
+        }
+    }
+
+    /// Whether the card in the list is not the one in use.
+    fn card_differs(&self) -> bool {
+        self.card_draft != self.cards.chosen
+    }
+
+    /// Whether the folder in the field is not the one in use.
+    fn folder_differs(&self) -> bool {
+        !self.view.folder.is_empty() && self.draft.trim() != self.view.saved().trim()
     }
 
     /// The Models page: the folder with Browse…, what the choice means in a line, a folder that is not there, the
-    /// models installed in other folders, and why a change was refused.
+    /// models installed in other folders, why a change was refused, and the graphics card.
     fn models_page(&mut self, ui: &mut Ui) {
         if let Some(view) = self.link.view.take() {
             self.draft = view.saved();
@@ -150,6 +237,8 @@ impl AppPreferences {
                 let _ = Text::new(line).shade(Shade::Muted).show(ui);
             }
         }
+        ui.add_space(ui.spacing().item_spacing.y);
+        self.card_setting(ui);
     }
 }
 
@@ -163,16 +252,19 @@ impl CustomSettings<Prefs> for AppPreferences {
 
     fn page(&mut self, ui: &mut Ui, page: &str, _draft: &mut SettingsDraft) {
         if page == MODELS_PAGE {
-            self.models_page(ui);
+            // One group, so the controls of its fields line up.
+            let _ = FieldGroup::new(self.tr.t("Models")).show(ui, |ui, _| self.models_page(ui));
         }
     }
 
     fn differs(&self) -> bool {
-        !self.view.folder.is_empty() && self.draft.trim() != self.view.saved().trim()
+        self.folder_differs() || self.card_differs()
     }
 
     fn apply(&mut self, _saved: &Prefs) -> Result<(), String> {
-        if !self.differs() {
+        let card = self.card_differs().then(|| self.card_draft.clone());
+        if !self.folder_differs() {
+            self.link.card_change.set(card);
             return Ok(());
         }
         let typed = self.draft.trim();
@@ -186,16 +278,19 @@ impl CustomSettings<Prefs> for AppPreferences {
             FolderChange::Set(path)
         };
         self.link.change.set(Some(change));
+        self.link.card_change.set(card);
         Ok(())
     }
 
     fn cancel(&mut self) {
         self.draft = self.view.saved();
+        self.card_draft.clone_from(&self.cards.chosen);
     }
 
     fn reset_page(&mut self, page: &str) {
         if page == MODELS_PAGE {
             self.draft.clear();
+            self.card_draft = None;
         }
     }
 }
