@@ -87,6 +87,9 @@ Models go into `ArtCraft/models` in your user settings folder, on the system dri
 choose a folder in Preferences → Models (or `repixel-cli models folder DIR`). The other Craft apps use the same
 folder. Models already installed stay where they are and keep working.
 
+On a computer with more than one graphics card, choose the one the models run on in Preferences → Models (or
+`repixel-cli models card NAME`). RePixel chooses it otherwise.
+
 If a download fails, a window says why and how to install the model from files downloaded in a browser.
 
 ## Download

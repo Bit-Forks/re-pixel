@@ -15,6 +15,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 mod card;
+mod card_choice;
 mod chosen;
 mod download;
 mod faces;
@@ -26,6 +27,7 @@ mod room;
 mod tile;
 
 pub use card::Card;
+pub use card_choice::GraphicsCards;
 pub use download::{Download, Downloadable, Downloaded, Terms, download_room, download_terms};
 pub use faces::FacesInstalled;
 pub use facts::{ModelFacts, ModelPart, model_facts};
@@ -49,7 +51,7 @@ use craft_ai_native::shared::SharedStore;
 use repixel_upscale_diffusion::Edit;
 use room::Large;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use thiserror::Error;
 
 /// The id RePixel uses with the shared AI layer (`[a-z0-9-]`, also the agents' app id).
@@ -108,6 +110,9 @@ pub enum InferenceError {
     /// A tile could not be started.
     #[error("{0}")]
     Run(String),
+    /// The graphics card asked for could not be used.
+    #[error("{0}")]
+    Card(String),
 }
 
 /// Whether RePixel can upscale right now.
@@ -255,8 +260,11 @@ pub struct Inference {
     /// The shared store file, for installs and the models folder chosen in it.
     store: PathBuf,
     /// The models folder when none is chosen in the shared store (the one the shared layer suggests); also where the
-    /// acceptance of an unread graphics card is kept, whichever folder models go to ([`folder`]).
+    /// acceptance of an unread graphics card and the graphics card chosen are kept, whichever folder models go to
+    /// ([`folder`], [`card_choice`]).
     default_models: PathBuf,
+    /// The graphics card a person chose for the models.
+    card: Mutex<card_choice::Choice>,
 }
 
 impl Inference {
@@ -285,7 +293,9 @@ impl Inference {
             fine_detail_light: fine_detail_light_role()?,
             store,
             default_models,
-        })
+            card: Mutex::default(),
+        }
+        .restore_card())
     }
 
     /// A client over the shared store file at `store`, with secrets read only from the environment and installed
@@ -312,7 +322,9 @@ impl Inference {
             fine_detail_light: fine_detail_light_role()?,
             store,
             default_models,
-        })
+            card: Mutex::default(),
+        }
+        .restore_card())
     }
 
     /// The role of `model`.

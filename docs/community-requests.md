@@ -12,7 +12,7 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 
 | # | Request | Area | Asked | Status |
 |---|---|---|---|---|
-| [1](#1-choose-which-graphics-card-runs-the-models) | Choose which graphics card runs the models | Graphics cards | 2026-12-11, Reddit | New |
+| [1](#1-choose-which-graphics-card-runs-the-models) | Choose which graphics card runs the models | Graphics cards | 2026-12-11, Reddit | In progress |
 | [2](#2-heavier-models-for-cards-with-a-lot-of-memory) | Heavier models for cards with a lot of memory | Models | 2026-12-11, Reddit | New |
 | [3](#3-a-background-mode-that-leaves-room-for-other-programs) | A background mode that leaves room for other programs | Graphics cards | 2026-12-11, Reddit | New |
 | [4](#4-a-flatpak-for-linux) | A Flatpak for Linux | Linux | 2026-12-11 | Planned |
@@ -28,20 +28,14 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 - **Asked:** 2026-12-11 on Reddit, by someone with two cards: an RTX 3080 that drives their screen and an RTX 3090
   (24 GB) they want to use only for processing.
 - **What they want:** a setting to choose the card that runs the models.
-- **Today:** RePixel uses whichever card the graphics library picks by default (`Device::default()` in the Burn
-  runners), and there is no way to choose. The window is drawn separately (through Direct3D 12 on Windows), so
-  choosing the processing card would not move the window. On a Linux PC with two cards, cubecl's
-  `CUBECL_WGPU_DEFAULT_DEVICE=DiscreteGpu(1)` chose the right card on the Vulkan route
-  ([GitHub #16](https://github.com/juansebsol/re-pixel/issues/16)); it is not documented or tried on Windows.
-- **What it would take:**
-  - listing the cards and running the models on the chosen one, through Burn's wgpu device selection;
-  - a registered engine command, a choice in Preferences and a CLI option, remembered between runs, with Automatic
-    (today's behaviour) as the default;
-  - Fine detail's requirement check reading the memory of the chosen card;
-  - a test on a PC with two cards. Nobody on the project has one, so the person who asked could try a test build.
-- **Code:** `crates/upscale-burn/src/runner.rs`, `crates/upscale-diffusion/src/runner.rs`,
-  `crates/inference/src/card.rs` and `crates/inference/src/room.rs`.
-- **Status:** New.
+- **Built:** a **Graphics card** list in Preferences → Models, and `repixel-cli models card NAME`
+  ([GitHub #50](https://github.com/juansebsol/re-pixel/issues/50), [what changed](progress/2026-12-27-choose-graphics-card.md)).
+  Automatic, the default, works as before. The window is drawn separately, so the choice does not move it.
+- **Still needed:** a test on a PC with two cards. Nobody on the project has one, so the person who asked could try a
+  test build.
+- **Code:** `crates/upscale-burn/src/device.rs`, `crates/upscale-diffusion/src/device.rs` and
+  `crates/inference/src/card_choice.rs`.
+- **Status:** In progress, for 0.7.0.
 
 ## 2. Heavier models for cards with a lot of memory
 

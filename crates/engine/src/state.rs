@@ -222,6 +222,8 @@ pub struct State {
     /// Which model "Fine detail" runs, for every image: at start the one installed, or the one for this computer's memory; then
     /// the one installed last or chosen (`models.set_fine_detail_version`).
     pub fine_detail_version: FineDetailVersion,
+    /// The graphics card chosen for the models when it is not in this computer now, so the automatic choice is used.
+    pub missing_card: Option<String>,
     /// Every job of the session, oldest first.
     pub jobs: Vec<JobEntry>,
 }

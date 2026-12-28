@@ -227,6 +227,36 @@ fn preferences_chooses_the_models_folder_and_goes_back_to_the_default() {
     assert!(chosen.is_dir(), "the folder chosen before is left as it is");
 }
 
+/// A graphics card chosen for the models that is no longer in the computer is said as the window opens and in
+/// Preferences → Models, where Automatic is chosen again by keyboard.
+#[test]
+fn a_chosen_graphics_card_that_is_gone_is_said_and_given_up_in_preferences() {
+    let dir = tempfile::tempdir().unwrap();
+    let kept = dir.path().join("ai").join("models").join(repixel_inference::WEIGHTS_FOLDER).join("graphics-card.json");
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    std::fs::write(&kept, r#"{"name": "Card of another computer", "vendor": 1, "device": 1, "bus": "", "before": 0}"#).unwrap();
+    let inference = repixel_inference::Inference::with_store(dir.path().join("ai").join("connections.json")).unwrap();
+    let (mut fixture, app) = window_over(Services::standard(Some(inference)), None);
+    let choice = |app: &Shared| match app.borrow_mut().as_mut().unwrap().engine_query(Command::ModelsCard) {
+        Ok(repixel_engine::Outcome::GraphicsCards { chosen, missing, .. }) => (chosen, missing),
+        other => panic!("{other:?}"),
+    };
+    let shown = settle_until(&mut fixture, |t| t.iter().any(|s| s.contains("Card of another computer")));
+    assert!(shown.iter().any(|t| t.contains("Card of another computer")), "said as the window opens: {shown:?}");
+    run(&app, AppCommands::Preferences);
+    settle_until(&mut fixture, |t| t.iter().any(|s| s == "Models"));
+    let page = fixture.by_label("Models").expect("Preferences has a Models page");
+    fixture.click(&page).settle();
+    let field = fixture.by_label("Graphics card").expect("the list of cards is named by its label");
+    fixture.click(&field).settle();
+    fixture.key(craft::egui::Key::Home, craft::egui::Modifiers::NONE).key(craft::egui::Key::Enter, craft::egui::Modifiers::NONE).settle();
+    assert_eq!(choice(&app), (Some("Card of another computer".to_owned()), true), "nothing changes before Apply");
+    let apply = fixture.by_label("Apply").expect("Apply, with the window still open");
+    fixture.click(&apply).settle();
+    assert_eq!(choice(&app), (None, false));
+    assert!(!kept.exists(), "the next start is on Automatic too");
+}
+
 #[test]
 fn about_names_the_app_and_its_version() {
     let (mut fixture, app) = window();

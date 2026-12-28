@@ -167,6 +167,38 @@ fn a_batch_enhances_and_saves_every_image() {
     assert_eq!(std::fs::read_dir(out_dir.path()).unwrap().count(), 2);
 }
 
+/// The graphics card is chosen from the command line and kept for the next run; once it is out of the computer that is
+/// said and the automatic choice is used, until the card is back. The cards' names are pretended, over the real first card.
+#[test]
+fn the_graphics_card_is_chosen_kept_for_the_next_run_and_missed_when_it_is_gone() {
+    let store = tempfile::tempdir().unwrap();
+    let with = |cards: &str, args: &[&str]| {
+        let mut run = Command::new(env!("CARGO_BIN_EXE_repixel-cli"));
+        let out = run.env("REPIXEL_PRETEND_CARDS", cards).arg("--ai-store").arg(store.path().join("connections.json")).args(args).output().unwrap();
+        (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let json = |out: &str| -> serde_json::Value { serde_json::from_str(out.trim()).unwrap() };
+    let (code, _, err) = with("Small card,Big card", &["models", "card", "big"]);
+    if err.contains("did not answer") {
+        eprintln!("skipped: no graphics card answers on this computer");
+        return;
+    }
+    assert_eq!(code, 0, "{err}");
+    let (_, out, _) = with("Big card,Small card", &["--json", "models", "card"]);
+    assert_eq!((json(&out)["chosen"].as_str(), json(&out)["missing"].as_bool()), (Some("Big card"), Some(false)), "listed in another order: {out}");
+    let (code, _, err) = with("Small card", &["models", "status"]);
+    assert_eq!(code, 0);
+    assert!(err.contains("Big card"), "a run without the card says so: {err}");
+    let (_, out, _) = with("Small card", &["--json", "models", "card"]);
+    assert_eq!(json(&out)["missing"], true, "{out}");
+    let (_, out, _) = with("Small card,Big card", &["--json", "models", "card"]);
+    assert_eq!(json(&out)["missing"], false, "the card is back: {out}");
+    let (code, _, err) = with("Small card,Big card", &["models", "card", "card"]);
+    assert!(code != 0 && err.contains("Small card") && err.contains("Big card"), "a name two cards share is refused, and both are listed: {err}");
+    let (code, out, _) = with("Small card,Big card", &["--json", "models", "card", "--automatic"]);
+    assert!(code == 0 && json(&out)["chosen"].is_null(), "{out}");
+}
+
 /// The models folder is chosen from the command line, kept in the shared store for the next run (and every Craft app),
 /// and set back to the default.
 /// A model that did not arrive is told with what to do and where each file is, to people and to scripts.

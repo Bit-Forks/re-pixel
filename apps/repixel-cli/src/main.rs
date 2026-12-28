@@ -219,6 +219,17 @@ enum ModelsCmd {
         #[arg(long)]
         default: bool,
     },
+    /// This computer's graphics cards and which one the models run on. With a name, or a part of it that only one card
+    /// has, the models run on that card from now on, in the desktop app too; with --automatic, RePixel picks the card
+    /// again.
+    Card {
+        /// The card to run the models on ("RTX 3070").
+        #[arg(value_name = "NAME", conflicts_with = "automatic")]
+        name: Option<String>,
+        /// Let RePixel pick the card again.
+        #[arg(long)]
+        automatic: bool,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -410,6 +421,11 @@ fn main() -> ExitCode {
         }
     };
     let mut engine = Engine::new(services);
+    // `models card` says it itself.
+    let says_it = matches!(cli.command, Cmd::Models { command: ModelsCmd::Card { .. } });
+    if let Some(card) = engine.state().missing_card.as_ref().filter(|_| !says_it) {
+        eprintln!("repixel-cli: the graphics card chosen for the models, {card}, is not in this computer now; the automatic choice is used");
+    }
     let commands = match cli.command {
         Cmd::Commands => {
             print_commands(cli.json);
@@ -431,6 +447,9 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         },
+        Cmd::Models { command: ModelsCmd::Card { automatic: true, .. } } => vec![Ok(Command::ModelsResetCard)],
+        Cmd::Models { command: ModelsCmd::Card { name: Some(card), .. } } => vec![Ok(Command::ModelsSetCard { card })],
+        Cmd::Models { command: ModelsCmd::Card { name: None, .. } } => vec![Ok(Command::ModelsCard)],
         Cmd::Models { command: ModelsCmd::Download { model, accept_terms: false, accept_unread_card } } => {
             // The terms first, then the refusal that says how to accept them.
             vec![Ok(Command::ModelsTerms { model: model.into() }), Ok(Command::ModelsDownload { model: model.into(), accept_terms: false, accept_unread_card })]
@@ -813,6 +832,20 @@ fn text(outcome: &repixel_engine::Outcome) -> String {
             if !elsewhere.is_empty() {
                 lines.push("used from another folder, where they stay:".to_owned());
                 lines.extend(elsewhere.iter().map(|m| format!("  {} ({}): {}", m.model.to_lowercase(), size(m.bytes), m.folder.display())));
+            }
+            lines.join("\n")
+        }
+        Outcome::GraphicsCards { cards, chosen, missing } => {
+            let mut lines = vec![match (chosen, missing) {
+                (Some(card), false) => format!("models run on {card} (chosen)"),
+                (Some(card), true) => format!("models run on the card RePixel picks: {card}, the one chosen, is not in this computer now"),
+                (None, _) => "models run on the card RePixel picks (automatic)".to_owned(),
+            }];
+            if cards.is_empty() {
+                lines.push("this computer has no graphics card RePixel can use".to_owned());
+            } else {
+                lines.push("graphics cards here:".to_owned());
+                lines.extend(cards.iter().map(|card| format!("  {card}")));
             }
             lines.join("\n")
         }

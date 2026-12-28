@@ -7,7 +7,7 @@ use crate::fine_detail::Offered;
 use crate::loader::Loader;
 use crate::menus::Menus;
 use crate::panels;
-use crate::preferences::{AppPreferences, FolderChange, FolderLink, FolderView};
+use crate::preferences::{AppPreferences, CardView, FolderChange, FolderView, ModelsLink};
 use crate::settings::{self, Prefs};
 use crate::tr::Tr;
 use crate::viewport::Viewport;
@@ -82,11 +82,11 @@ enum Pick {
 }
 
 /// The open Preferences window: the settings model it edits, with the app's own part (the Models page), its own
-/// state, and the link through which the Models page asks for a change of folder.
+/// state, and the link through which the Models page asks for a change of folder or graphics card.
 struct PrefsWindow {
     document: SettingsDocument<Prefs, AppPreferences>,
     state: PreferencesState,
-    folder: Rc<FolderLink>,
+    models: Rc<ModelsLink>,
 }
 
 /// The desktop app's state: the engine, the translator, the host services, settings and the presentation state.
@@ -252,6 +252,10 @@ impl RePixelApp {
                 app.fine_detail_choice &= model.fine_detail_version().is_none() || !needs.is_some_and(|n| n.short_of_memory);
             }
         }
+        app.notice = app.engine.state().missing_card.as_ref().map(|card| {
+            let gone = app.tr.t("The graphics card chosen for the models is not available, so RePixel uses Automatic:");
+            format!("{gone} {card}")
+        });
         app.apply_settings(true);
         app
     }
@@ -839,20 +843,21 @@ impl RePixelApp {
         if self.prefs_window.is_some() {
             return;
         }
-        let folder = Rc::new(FolderLink::default());
-        let custom = AppPreferences::new(self.tr.clone(), folder.clone(), FolderView::of(self.engine_query(Command::ModelsFolder)));
+        let models = Rc::new(ModelsLink::default());
+        let (folder, cards) = (FolderView::of(self.engine_query(Command::ModelsFolder)), CardView::of(self.engine_query(Command::ModelsCard)));
+        let custom = AppPreferences::new(self.tr.clone(), models.clone(), folder, cards);
         if let Some(document) = settings::document(self.settings.get().clone()) {
             let mut state = PreferencesState::default();
             if !page.is_empty() {
                 state.selected = page.to_owned();
             }
-            self.prefs_window = Some(PrefsWindow { document: document.custom(custom), state, folder });
+            self.prefs_window = Some(PrefsWindow { document: document.custom(custom), state, models });
         }
     }
 
     /// Runs the change of models folder the Models page asked for, says how it went, and gives the page what the engine
     /// reports now.
-    fn change_models_folder(&mut self, change: FolderChange, link: &FolderLink) {
+    fn change_models_folder(&mut self, change: FolderChange, link: &ModelsLink) {
         self.dispatch(match change {
             FolderChange::Set(path) => Command::ModelsSetFolder { path },
             FolderChange::Default => Command::ModelsResetFolder,
@@ -871,6 +876,29 @@ impl RePixelApp {
             }
         }
         link.view.set(Some(view));
+    }
+
+    /// Runs the models on the graphics card the Models page asked for (`None` for Automatic), says how it went, and gives
+    /// the page what the engine reports now.
+    fn change_graphics_card(&mut self, card: Option<String>, link: &ModelsLink) {
+        self.dispatch(card.map_or(Command::ModelsResetCard, |card| Command::ModelsSetCard { card }));
+        let refused = self.last_error.clone();
+        let mut view = CardView::of(self.engine_query(Command::ModelsCard));
+        match refused {
+            Some(why) => {
+                self.say(&why);
+                view.error = Some(why);
+            }
+            None => {
+                let text = match &view.chosen {
+                    Some(card) => format!("{} {card}", self.tr.t("Models run on")),
+                    None => self.tr.t("Models run on the graphics card RePixel chooses"),
+                };
+                self.say(&text);
+                self.notice = Some(text);
+            }
+        }
+        link.card_view.set(Some(view));
     }
 
     /// Whether native file dialogs are available (they need the host).
@@ -1183,14 +1211,17 @@ impl RePixelApp {
             preferences = preferences.title(String::new());
         }
         let out = preferences.show(ui, &mut window.document);
-        let folder = window.folder.clone();
+        let models = window.models.clone();
         if out.applied || out.closed.is_some_and(|c| c == craft::ui::patterns::preferences::Closed::Ok) {
             let saved = window.document.saved().clone();
             self.settings.set(saved);
             self.apply_settings(false);
         }
-        if let Some(change) = folder.change.take() {
-            self.change_models_folder(change, &folder);
+        if let Some(change) = models.change.take() {
+            self.change_models_folder(change, &models);
+        }
+        if let Some(card) = models.card_change.take() {
+            self.change_graphics_card(card, &models);
         }
         if out.closed.is_some() {
             self.prefs_window = None;

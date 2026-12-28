@@ -37,6 +37,9 @@ repixel-cli models install-files general FILE FILE        # install a model from
 repixel-cli models folder                                 # where models download and install to, and models used from another folder
 repixel-cli models folder "/Volumes/Big/AI models"        # models go there from now on (shared with the other Craft apps)
 repixel-cli models folder --default                       # back to the default folder
+repixel-cli models card                                   # this computer's graphics cards, and the one the models run on
+repixel-cli models card "RTX 3070"                        # the models run on that card from now on, in the desktop app too
+repixel-cli models card --automatic                       # RePixel picks the card again
 repixel-cli upscale --model fine-detail --creativity 2 photo.jpg   # draw new detail, gently; prints what it will take first
 repixel-cli upscale --denoise 40 --repair-compression 70 photo.jpg   # keep more grain; repair JPEG first
 repixel-cli upscale --dust only scan.png                # remove dust and scratches and change nothing else
@@ -176,6 +179,11 @@ Engine commands for enhancement:
   failed job carries a `problem`: the `reason` (`site_not_found`, `redirected`, `blocked`, `no_answer`, `not_trusted`,
   `proxy`, `interrupted` or `not_served`), the `site`, and the `files` still to come, each with its name, size, site and
   `address`;
+- `models.card`: `{"result":"graphics_cards","cards":["NVIDIA GeForce RTX 3090",…],"chosen":"…","missing":true|false}`.
+  `chosen` is left out while RePixel picks the card. `missing` says that the chosen card is not in the computer, so
+  RePixel picks one until it starts with that card there again. `models.set_card` (`{"card":"RTX 3090"}`, a card's name or
+  a part of it that only one card has) tries the card first and refuses one that does not answer; `models.reset_card`
+  goes back to RePixel's own choice. All three are refused while a picture is being enhanced or a model is downloading;
 - `models.install_files` (`{"model":"general","paths":["/Users/me/Downloads/realesr-general-x4v3.pth"]}`, with
   `accept_terms` for the face model): installs a model from files downloaded in a browser, as a job of the same kind
   and with the same checks as its download. A file is recognised by its size and SHA-256, whatever it is called, and

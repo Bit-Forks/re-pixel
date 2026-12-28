@@ -78,8 +78,9 @@ impl Engine {
             colorize: services.colorize.clone(),
         });
         let fine_detail_version = services.inference.as_ref().map(|i| i.fine_detail_version()).unwrap_or_default();
+        let missing_card = services.inference.as_ref().and_then(|i| i.missing_card());
         Engine {
-            state: State { fine_detail_version, ..State::default() },
+            state: State { fine_detail_version, missing_card, ..State::default() },
             services,
             events: Vec::new(),
             next_image: 1,
@@ -188,6 +189,17 @@ impl Engine {
             }
             Command::ModelsFolder | Command::ModelsSetFolder { .. } | Command::ModelsResetFolder if self.services.inference.is_none() => {
                 return Err(EngineError::Unavailable { command: command.id(), reason: NO_AI });
+            }
+            Command::ModelsCard | Command::ModelsSetCard { .. } | Command::ModelsResetCard if self.services.inference.is_none() => {
+                return Err(EngineError::Unavailable { command: command.id(), reason: NO_AI });
+            }
+            // A job may be loading a model onto the card, or trying the card as it installs one: the cards wait for it.
+            Command::ModelsCard | Command::ModelsSetCard { .. } | Command::ModelsResetCard
+                if self.state.jobs.iter().any(|j| j.kind != JobKind::Export && !j.state.is_final()) =>
+            {
+                return Err(EngineError::NotReady(
+                    "The graphics card can be changed when no picture is being enhanced and no model is downloading.".to_owned(),
+                ));
             }
             // A download reads the folder when it starts and writes there to the end: the folder waits for it.
             Command::ModelsSetFolder { .. } | Command::ModelsResetFolder
@@ -314,6 +326,9 @@ impl Engine {
             Command::ModelsFolder => self.models_folder(),
             Command::ModelsSetFolder { path } => self.set_models_folder(Some(&path)),
             Command::ModelsResetFolder => self.set_models_folder(None),
+            Command::ModelsCard => self.graphics_cards(),
+            Command::ModelsSetCard { card } => self.set_graphics_card(Some(&card)),
+            Command::ModelsResetCard => self.set_graphics_card(None),
         }
     }
 
@@ -718,6 +733,31 @@ impl Engine {
         // What a download needs of the disk depends on where it goes.
         self.events.push(Event::ModelsChanged);
         self.models_folder()
+    }
+
+    fn graphics_cards(&self) -> Result<Outcome, EngineError> {
+        let inference = self.services.inference.as_ref().ok_or(EngineError::Unavailable { command: "models.card", reason: NO_AI })?;
+        let repixel_inference::GraphicsCards { cards, chosen, missing } = inference.graphics_cards();
+        Ok(Outcome::GraphicsCards { cards, chosen, missing })
+    }
+
+    /// Runs the models on the graphics card called `card`, or (`None`) on the one RePixel picks, and reports the cards.
+    fn set_graphics_card(&mut self, card: Option<&str>) -> Result<Outcome, EngineError> {
+        let command = if card.is_some() { "models.set_card" } else { "models.reset_card" };
+        let inference = self.services.inference.clone().ok_or(EngineError::Unavailable { command, reason: NO_AI })?;
+        match card {
+            Some(card) => inference.choose_card(card),
+            None => inference.choose_card_automatically(),
+        }
+        .map_err(|e| EngineError::NotReady(e.to_string()))?;
+        self.state.missing_card = inference.missing_card();
+        // What was measured on the card before says nothing of this one.
+        self.timings.clear();
+        self.dust_timing = None;
+        self.color_seconds = None;
+        // Whether a large model can run depends on the card's memory.
+        self.events.push(Event::ModelsChanged);
+        self.graphics_cards()
     }
 
     fn models_status(&self) -> Outcome {

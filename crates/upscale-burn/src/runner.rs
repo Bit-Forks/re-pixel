@@ -2,6 +2,7 @@
 
 use crate::blend::blend_weights;
 use crate::dat::Dat;
+use crate::device::device;
 use crate::gfpgan::{FACE_SIDE, Gfpgan};
 use crate::net::Net;
 use crate::plksr::RealPlksr;
@@ -28,7 +29,7 @@ pub const MAX_INPUT_PIXELS: u64 = 1024 * 1024;
 
 /// Runs `work`, turning a panic inside Burn or the GPU layer into `None`. `AssertUnwindSafe` holds because a caller
 /// that gets `None` drops everything the closure touched and reports an error.
-fn guarded<T>(work: impl FnOnce() -> T) -> Option<T> {
+pub(crate) fn guarded<T>(work: impl FnOnce() -> T) -> Option<T> {
     catch_unwind(AssertUnwindSafe(work)).ok()
 }
 
@@ -91,7 +92,7 @@ pub fn graphics_card_answers() -> bool {
     let answers = PROBE_STREAM
         .executes(|| {
             guarded(|| {
-                let device = Device::default();
+                let device = device();
                 let probe = Tensor::<1>::from_data(TensorData::new(vec![1.0f32, 2.0], [2]), &device);
                 probe.sum().into_data().try_to_vec::<f32>().ok().and_then(|v| v.first().copied()) == Some(3.0)
             })
@@ -99,6 +100,18 @@ pub fn graphics_card_answers() -> bool {
         .unwrap_or(false);
     ANSWERED.fetch_or(answers, Ordering::Relaxed);
     answers
+}
+
+/// Makes `card` (one of [`crate::graphics_cards`]) the one models load on from now on, or (`None`) the one Burn picks. A
+/// model already loaded stays on its card: unload it first, and the memory it held there is given back.
+pub fn use_graphics_card(card: Option<DeviceKind>) {
+    if ANSWERED.swap(false, Ordering::Relaxed) {
+        let (before, free) = (device(), FREE_STREAMS.lock().unwrap_or_else(PoisonError::into_inner).clone());
+        for stream in free.into_iter().chain([*PROBE_STREAM]) {
+            stream.executes(|| guarded(|| before.memory_cleanup()));
+        }
+    }
+    crate::device::choose(card);
 }
 
 /// The network a weights file holds.
@@ -401,14 +414,14 @@ fn network(kind: Kind, bytes: &[u8], device: &Device) -> Result<Network, AiError
 }
 
 impl LoadedBurn {
-    /// Loads the safetensors file at `weights` onto the default GPU device as whichever network it holds.
+    /// Loads the safetensors file at `weights` onto the graphics card in use as whichever network it holds.
     pub fn load(weights: &Path) -> Result<Self, AiError> {
         let kind = Kind::of_file(weights)
             .ok_or_else(|| AiError::unsupported("This is not a model this route runs (Real-ESRGAN General v3 or x4plus, RealPLKSR or GFPGAN)."))?;
         LoadedBurn::load_as(weights, kind)
     }
 
-    /// Loads the safetensors file at `weights` onto the default GPU device, checking that it is the `kind` network.
+    /// Loads the safetensors file at `weights` onto the graphics card in use, checking that it is the `kind` network.
     pub fn load_as(weights: &Path, kind: Kind) -> Result<Self, AiError> {
         let len = std::fs::metadata(weights).map_err(|_| AiError::unsupported("The model file is not readable."))?.len();
         if len > if kind == Kind::Gfpgan { MAX_FACE_WEIGHTS_BYTES } else { MAX_WEIGHTS_BYTES } {
@@ -420,7 +433,7 @@ impl LoadedBurn {
             let none = || AiError::unsupported("No graphics card answered, so this route cannot run here. Use the processor route.");
             return Err(if ANSWERED.load(Ordering::Relaxed) { card_lost() } else { none() });
         }
-        let device = Device::default();
+        let device = device();
         // Only the General model's file has the weak-denoise sibling the denoise strength blends with.
         let sibling = weights.with_file_name(crate::WEAK_DENOISE_WEIGHTS);
         let general = weights.file_name().is_some_and(|n| n == crate::GENERAL_WEIGHTS);

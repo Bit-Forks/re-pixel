@@ -1,6 +1,7 @@
 //! The runner on the Craft AI engine contract: `ModelRunner` describes and loads, `LoadedModel` runs one tile.
 
 use crate::config::{self, Config, DEFAULT_CREATIVITY, LATENT_CHANNELS, MAX_CREATIVITY};
+use crate::device::device;
 use crate::resize::bicubic;
 use crate::transformer::Transformer;
 use crate::transformer_burn::{BurnTransformer, HostTransformer, activations};
@@ -8,7 +9,7 @@ use crate::vae::{Layers, Vae};
 use crate::version::Version;
 use crate::weights::{Dtype, Weights, WeightsError};
 use crate::{CREATIVITY_PARAM, ENGINE, Fault, LoadError, SCALING, VAE_FILE};
-use burn::prelude::Device as BurnDevice;
+use burn::prelude::{Device as BurnDevice, DeviceKind};
 use burn::tensor::{FloatDType, Tensor as BurnTensor, TensorData};
 use craft::image_codecs::{self as codecs, ChannelLayout, EncodeOptions, Format, Image, PngCompression};
 use craft_ai_core::{AiError, CapabilityId, CapabilitySpec, ErrorKind, InputRole, ModelId, ModelInfo, Output, Payload, Request};
@@ -127,7 +128,7 @@ pub fn graphics_card_answers() -> bool {
     let answers = PROBE_STREAM
         .executes(|| {
             guarded(|| {
-                let device = BurnDevice::default();
+                let device = device();
                 let probe = BurnTensor::<1>::from_data(TensorData::new(vec![1.0f32, 2.0], [2]), &device);
                 probe.sum().into_data().try_into_vec::<f32>().ok().and_then(|v| v.first().copied()) == Some(3.0)
             })
@@ -135,6 +136,18 @@ pub fn graphics_card_answers() -> bool {
         .unwrap_or(false);
     ANSWERED.fetch_or(answers, Ordering::Relaxed);
     answers
+}
+
+/// Makes `card` the one models load on from now on, or (`None`) the one Burn picks. A model already loaded stays on its
+/// card: unload it first, and the memory it held there is given back.
+pub fn use_graphics_card(card: Option<DeviceKind>) {
+    if ANSWERED.swap(false, Ordering::Relaxed) {
+        let (before, free) = (device(), FREE_STREAMS.lock().unwrap_or_else(PoisonError::into_inner).clone());
+        for stream in free.into_iter().chain([*PROBE_STREAM]) {
+            stream.executes(|| guarded(|| before.memory_cleanup()));
+        }
+    }
+    crate::device::choose(card);
 }
 
 /// The graphics card this model's Burn work runs on.
@@ -152,7 +165,7 @@ pub fn graphics_card() -> Option<GraphicsCard> {
     PROBE_STREAM
         .executes(|| {
             guarded(|| {
-                let identity = BurnDevice::default().identity()?;
+                let identity = device().identity()?;
                 let vendor = identity.physical.as_ref()?.vendor.map(|v| v.id());
                 // cubecl names a wgpu card's measurements by its PCI ids; the vendor must agree with the one it reports.
                 let pci = pci_ids(&identity.fingerprint).filter(|(v, _)| vendor == Some(*v));
@@ -248,13 +261,13 @@ enum Network {
 }
 
 impl Network {
-    fn velocity(&self, latent: &[f32], row: usize, stop: &dyn Fn() -> bool, progress: &dyn Fn(usize, usize)) -> Result<Vec<f32>, Fault> {
+    /// The transformer's step; `device` is the card it was loaded for.
+    fn velocity(&self, device: &BurnDevice, latent: &[f32], row: usize, stop: &dyn Fn() -> bool, progress: &dyn Fn(usize, usize)) -> Result<Vec<f32>, Fault> {
         match self {
             Network::Candle(t) => t.velocity(latent, row, stop, progress),
             Network::Burn(t) => t.velocity(latent, row, stop, progress),
             Network::Waiting(host) => {
-                let device = BurnDevice::default();
-                let velocity = host.velocity_block_by_block(&device, latent, row, stop, progress);
+                let velocity = host.velocity_block_by_block(device, latent, row, stop, progress);
                 // The last block off the card, and its pages given back, before the VAE decodes.
                 let _ = device.sync();
                 device.memory_cleanup();
@@ -318,6 +331,8 @@ pub struct LoadedDiffusion {
     transformer: Network,
     engine: TransformerEngine,
     vae: Vae,
+    /// The graphics card the model's work on Burn runs on.
+    device: BurnDevice,
     held: u64,
     /// The transformer's activations are BF16 ([`LoadedDiffusion::computes_in_bf16`]).
     bf16: bool,
@@ -389,9 +404,8 @@ impl LoadedDiffusion {
         if !graphics_card_answers() {
             return Err(no_card());
         }
-        let stream = Lease::take();
+        let (stream, burn) = (Lease::take(), device());
         let (network, vae, bf16) = stream.executes(|| -> Result<(Network, Vae, bool), AiError> {
-            let burn = BurnDevice::default();
             let bf16 = candle.is_some() || activations(&burn) == FloatDType::BF16;
             let network = match &candle {
                 Some(candle) => Network::Candle(Box::new(
@@ -415,7 +429,7 @@ impl LoadedDiffusion {
         })?;
         let turns = if matches!(network, Network::Waiting(_)) { Turns::On } else { Turns::Off };
         let held = memory_for(transformer, turns).unwrap_or(0);
-        Ok(LoadedDiffusion { config, transformer: network, engine, vae, held, bf16, stream })
+        Ok(LoadedDiffusion { config, transformer: network, engine, vae, device: burn, held, bf16, stream })
     }
 
     /// The engine the transformer runs on.
@@ -467,14 +481,15 @@ impl LoadedDiffusion {
         let planes: Vec<Vec<f32>> = (0..3).map(|c| rgb.iter().skip(c).step_by(3).map(|v| f32::from(*v) / 255.0).collect()).collect();
         let enlarged: Vec<f32> = planes.iter().flat_map(|p| if scale == 1 { p.clone() } else { bicubic(p, s, s, tile, tile) }).collect();
         progress(2);
-        let device = BurnDevice::default();
-        let latent = on_card(&device, "encoding the tile", || self.vae.encode(enlarged, tile, stop))?;
+        let device = &self.device;
+        let latent = on_card(device, "encoding the tile", || self.vae.encode(enlarged, tile, stop))?;
         let lq: Vec<f32> = latent.iter().map(|v| v * SCALING).collect();
         progress(15);
-        let velocity = on_card(&device, "running the model", || self.transformer.velocity(&lq, row, stop, &|i, n| progress(15 + (60 * i / n.max(1)) as u8)))?;
+        let velocity =
+            on_card(device, "running the model", || self.transformer.velocity(device, &lq, row, stop, &|i, n| progress(15 + (60 * i / n.max(1)) as u8)))?;
         let t = t as f32;
         let corrected: Vec<f32> = lq.iter().zip(&velocity).map(|(z, v)| (z - t * v) / SCALING).collect();
-        let decoded = on_card(&device, "decoding the tile", || self.vae.decode(corrected, self.config.baked_latent_size, stop))?;
+        let decoded = on_card(device, "decoding the tile", || self.vae.decode(corrected, self.config.baked_latent_size, stop))?;
         // To 8 bits as the publisher's pipeline does: scaled, clamped and truncated.
         let area = tile * tile;
         let mut out = vec![0u8; area * 3];
