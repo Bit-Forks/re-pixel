@@ -23,4 +23,6 @@ pub enum Event {
     ResultReleased { image: ImageId },
     /// A model was installed, so whether upscaling can run may have changed.
     ModelsChanged,
+    /// A preset was saved, renamed or deleted.
+    PresetsChanged,
 }

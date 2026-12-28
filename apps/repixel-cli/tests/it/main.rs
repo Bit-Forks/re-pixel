@@ -7,9 +7,15 @@ fn cli(args: &[&str]) -> (i32, String, String) {
     cli_in(store.path(), args)
 }
 
-/// The CLI over the shared AI store in `store` (kept between calls).
+/// The CLI over the shared AI store and the presets in `store` (kept between calls).
 fn cli_in(store: &std::path::Path, args: &[&str]) -> (i32, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_repixel-cli")).arg("--ai-store").arg(store.join("connections.json")).args(args).output().unwrap();
+    cli_with(store, store.as_os_str(), args)
+}
+
+/// As [`cli_in`], with `config` for `REPIXEL_CONFIG_DIR`.
+fn cli_with(store: &std::path::Path, config: &std::ffi::OsStr, args: &[&str]) -> (i32, String, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_repixel-cli"));
+    let out = command.env("REPIXEL_CONFIG_DIR", config).arg("--ai-store").arg(store.join("connections.json")).args(args).output().unwrap();
     (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
@@ -165,6 +171,48 @@ fn a_batch_enhances_and_saves_every_image() {
     assert_eq!(jobs.len(), 4, "two enhancements and the two saves they queued: {last}");
     assert!(jobs.iter().all(|j| j["state"]["state"] == "finished"), "{last}");
     assert_eq!(std::fs::read_dir(out_dir.path()).unwrap().count(), 2);
+}
+
+/// A preset saved by one run is used by the next, an option given beside it wins, and a damaged one is listed, not lost.
+#[test]
+fn a_saved_preset_is_used_by_the_next_run_and_an_option_given_wins() {
+    let store = tempfile::tempdir().unwrap();
+    let save = ["presets", "save", "Halftone Remove", "--model", "fine-detail", "--creativity", "2", "--scale", "1", "--detail", "3", "--faces"];
+    let (code, _, err) = cli_in(store.path(), &save);
+    assert_eq!(code, 0, "{err}");
+    let (code, _, err) = cli_in(store.path(), &save);
+    assert!(code == 1 && err.contains("already a preset"), "it is replaced only when asked: {err}");
+
+    let pictures = tempfile::tempdir().unwrap();
+    let path = real_png(pictures.path(), 8, 6);
+    let (code, out, err) = cli_in(store.path(), &["--json", "upscale", "--preset", "halftone remove", "--sharpen", "40", "--no-faces", path.to_str().unwrap()]);
+    assert_eq!(code, 1, "its model is not installed, so nothing runs: {out}");
+    assert!(!err.trim().is_empty());
+    let lines: Vec<serde_json::Value> = out.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let applied = lines.iter().find(|l| l["result"] == "preset_applied").unwrap();
+    assert!(applied["needs"].as_array().unwrap().iter().any(|n| n["model"].as_str().unwrap().starts_with("fine_detail")), "{applied}");
+    let image = &lines.iter().find(|l| l["result"] == "opened").unwrap()["images"][0];
+    let settings = &image["settings"];
+    assert_eq!((settings["model"].as_str(), settings["creativity"].as_u64(), settings["detail"]["factor"].as_u64()), (Some("fine_detail"), Some(2), Some(3)));
+    assert_eq!((settings["sharpen"].as_u64(), settings["faces"]["restore"].as_bool()), (Some(40), Some(false)), "the options given win");
+    assert_eq!(image["preset"], serde_json::json!({ "name": "Halftone Remove", "changed": true }));
+
+    std::fs::write(store.path().join("presets/enhancement/Broken.json"), "{").unwrap();
+    let (code, out, _) = cli_in(store.path(), &["presets", "list"]);
+    assert!(code == 0 && out.contains("Broken cannot be used") && out.contains("Halftone Remove: fine detail"), "{out}");
+    assert_eq!(cli_in(store.path(), &["presets", "delete", "Broken"]).0, 0);
+    let (code, _, err) = cli_in(store.path(), &["upscale", "--preset", "Broken", path.to_str().unwrap()]);
+    assert!(code == 1 && err.contains("no preset called"), "{err}");
+}
+
+/// With `REPIXEL_CONFIG_DIR` set to nothing, no file is written, and a save says it is not kept.
+#[test]
+fn presets_kept_nowhere_say_so() {
+    let store = tempfile::tempdir().unwrap();
+    let (code, out, err) = cli_with(store.path(), std::ffi::OsStr::new(""), &["--json", "presets", "save", "Mine"]);
+    assert_eq!(code, 0, "{err}");
+    let saved: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(saved["kept"], false, "{saved}");
 }
 
 /// The graphics card is chosen from the command line and kept for the next run; once it is out of the computer that is

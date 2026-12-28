@@ -8,6 +8,7 @@ use crate::loader::Loader;
 use crate::menus::Menus;
 use crate::panels;
 use crate::preferences::{AppPreferences, CardView, FolderChange, FolderView, ModelsLink};
+use crate::presets::{self, Ask};
 use crate::settings::{self, Prefs};
 use crate::tr::Tr;
 use crate::viewport::Viewport;
@@ -46,7 +47,7 @@ use craft::window::policy;
 use craft::window::restore::Store;
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
 use repixel_core::{Colorize, ComparisonMode, DustRemoval, FineDetailVersion, ScaleRequest, UpscaleModel};
-use repixel_engine::{Availability, Command, DownloadModel, Engine, EngineError, Event, JobKind, Outcome, Services, UnreadCard};
+use repixel_engine::{Availability, Command, DownloadModel, Engine, EngineError, Event, JobKind, Outcome, PresetEntry, PresetNeed, Services, UnreadCard};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -132,6 +133,12 @@ pub struct RePixelApp {
     pub(crate) failed_download: Option<FailedDownload>,
     /// The export window while it is open (Export at the panel's foot, or the menu's Export…).
     pub(crate) export_window: Option<ExportWindow>,
+    /// The saved presets, as last read: at start, when one changes and when the list is opened.
+    presets: Vec<PresetEntry>,
+    /// The models each preset applied in this session needed that could not run then.
+    preset_needs: BTreeMap<String, Vec<PresetNeed>>,
+    /// The preset window while it is open.
+    pub(crate) preset_ask: Option<Ask>,
     /// Download jobs started from the window, and the model each makes the one in use when it is done.
     downloads_after: Vec<(repixel_core::JobId, DownloadModel)>,
     /// Whether the dust and color model's download was last opened to colorize, not to remove dust.
@@ -239,6 +246,9 @@ impl RePixelApp {
             download_window: None,
             failed_download: None,
             export_window: None,
+            presets: Vec::new(),
+            preset_needs: BTreeMap::new(),
+            preset_ask: None,
             downloads_after: Vec::new(),
             colorize_after: false,
             download_bytes: Vec::new(),
@@ -257,6 +267,7 @@ impl RePixelApp {
             format!("{gone} {card}")
         });
         app.apply_settings(true);
+        app.refresh_presets();
         app
     }
 
@@ -366,6 +377,12 @@ impl RePixelApp {
         !self.engine.state().current().enlarges() || !matches!(self.upscale(), Availability::Ready { .. })
     }
 
+    /// Whether what the dust and color model was downloaded for is switched on already, as a preset does.
+    fn restoring(&self) -> bool {
+        let settings = self.engine.state().current();
+        if self.colorize_after { settings.colorize != Colorize::Off } else { settings.dust != DustRemoval::Off }
+    }
+
     /// Whether what the selected image's settings need most can run: its enlarging model, or the dust and color model when
     /// the picture is not enlarged.
     fn needed(&self) -> &Availability {
@@ -387,6 +404,79 @@ impl RePixelApp {
     /// Whether faces can be restored, as the engine last reported.
     pub fn faces(&self) -> &Availability {
         &self.faces
+    }
+
+    /// The saved presets, as last read.
+    pub(crate) fn presets(&self) -> &[PresetEntry] {
+        &self.presets
+    }
+
+    /// Reads the saved presets again.
+    pub(crate) fn refresh_presets(&mut self) {
+        match self.engine_query(Command::PresetsList) {
+            Ok(Outcome::Presets { presets, .. }) => self.presets = presets,
+            Ok(_) => {}
+            Err(e) => self.last_error = Some(e),
+        }
+    }
+
+    /// Runs a preset command and answers its events. What it refuses is for the caller to say, in its own window.
+    pub(crate) fn preset_command(&mut self, command: Command) -> Result<Outcome, EngineError> {
+        let result = self.engine.execute(command);
+        self.take_events();
+        result
+    }
+
+    /// Keeps the models the preset `name` was reported to need when it was applied.
+    pub(crate) fn keep_preset_needs(&mut self, name: String, needs: Vec<PresetNeed>) {
+        self.preset_needs.insert(name, needs);
+    }
+
+    /// The models the preset `name`, whose settings are the ones shown, needs that still cannot run, and why.
+    pub(crate) fn preset_needs(&self, name: &str) -> Vec<(DownloadModel, String)> {
+        let state = self.engine.state();
+        let settings = state.current();
+        let why_not = |a: &Availability| match a {
+            Availability::Ready { .. } => None,
+            Availability::Unavailable { reason } => Some(reason.clone()),
+        };
+        let needs = self.preset_needs.get(name).map(Vec::as_slice).unwrap_or_default();
+        needs
+            .iter()
+            .filter_map(|need| match need.model {
+                DownloadModel::Dust => why_not(&self.dust).map(|why| (need.model, why)),
+                DownloadModel::Compression => why_not(&self.compression).map(|why| (need.model, why)),
+                DownloadModel::Faces => why_not(&self.faces).map(|why| (need.model, why)),
+                // The version that runs may have been changed since.
+                _ => match why_not(self.upscale()) {
+                    Some(why) => Some((DownloadModel::upscaler(state.runs(settings.model)), why)),
+                    None => (need.model == DownloadModel::General && !self.denoise).then(|| (need.model, need.reason.clone())),
+                },
+            })
+            .collect()
+    }
+
+    /// Whether General is installed, so its download fetches only its denoise weights.
+    pub(crate) fn only_denoise_missing(&self, model: DownloadModel) -> bool {
+        model == DownloadModel::General && matches!(self.availability(UpscaleModel::General), Availability::Ready { .. })
+    }
+
+    /// What is left to download of `model`, in bytes.
+    pub(crate) fn missing_size(&self, model: DownloadModel) -> Option<u64> {
+        self.download_size(model).map(|bytes| if self.only_denoise_missing(model) { bytes / 2 } else { bytes })
+    }
+
+    /// Says and shows that something was done.
+    pub(crate) fn tell(&mut self, text: String) {
+        self.say(&text);
+        self.last_error = None;
+        self.notice = Some(text);
+    }
+
+    /// Says and shows why something was not done.
+    pub(crate) fn refuse(&mut self, why: String) {
+        self.say(&why);
+        self.last_error = Some(why);
     }
 
     /// The last thing that finished in the background, when there is no error to show.
@@ -481,7 +571,7 @@ impl RePixelApp {
 
     /// Whether a window other than a failed download's is open, which that one waits for.
     pub(crate) fn other_window_open(&self) -> bool {
-        self.prefs_window.is_some() || self.about_open || self.download_window.is_some() || self.export_window.is_some()
+        self.prefs_window.is_some() || self.about_open || self.download_window.is_some() || self.export_window.is_some() || self.preset_ask.is_some()
     }
 
     /// Takes in the engine's news (background progress and results, installs) and answers it: a fresh model
@@ -492,6 +582,7 @@ impl RePixelApp {
         for event in events {
             match event {
                 Event::ModelsChanged => self.refresh_upscale(),
+                Event::PresetsChanged => self.refresh_presets(),
                 Event::ResultReady { image } if self.engine.state().selected == Some(image) => show_result = true,
                 Event::JobChanged { job } => {
                     let Some(entry) = self.engine.state().job(job).cloned() else { continue };
@@ -533,11 +624,12 @@ impl RePixelApp {
                                         let _ = self.settings.update(|p| p.enhancement.set_fine_detail_version(version));
                                     }
                                 }
-                                Some(DownloadModel::Compression) => {
-                                    // Downloaded to be used: the selected image's repair starts at half strength.
+                                // Downloaded to be used: the selected image's repair starts at half strength, unless a preset has
+                                // set it already.
+                                Some(DownloadModel::Compression) if self.engine.state().current().compression == 0 => {
                                     let _ = self.engine.execute(Command::EnhanceSetCompression { amount: 50 });
                                 }
-                                Some(DownloadModel::Dust) => {
+                                Some(DownloadModel::Dust) if !self.restoring() => {
                                     let only = self.restores_alone();
                                     let _ = self.engine.execute(if self.colorize_after {
                                         Command::EnhanceSetColorize { colorize: if only { Colorize::Only } else { Colorize::First } }
@@ -545,7 +637,7 @@ impl RePixelApp {
                                         Command::EnhanceSetDust { dust: if only { DustRemoval::Only } else { DustRemoval::First } }
                                     });
                                 }
-                                None => {}
+                                Some(DownloadModel::Compression | DownloadModel::Dust) | None => {}
                             }
                             let text = format!("{} {}", self.tr.t("Installed"), entry.output.clone().unwrap_or_default());
                             self.say(&text);
@@ -589,7 +681,7 @@ impl RePixelApp {
     }
 
     /// Announces `text` to assistive technology (a change away from where the focus is).
-    fn say(&self, text: &str) {
+    pub(crate) fn say(&self, text: &str) {
         if let Some(ctx) = &self.ctx {
             announce(ctx, text.to_owned(), Politeness::Polite);
         }
@@ -1011,8 +1103,8 @@ impl RePixelApp {
         }
     }
 
-    /// Shows the window's shell and its contents, then the Preferences, About, download, export and failed-download
-    /// windows when open.
+    /// Shows the window's shell and its contents, then the Preferences, About, download, export, preset and
+    /// failed-download windows when open.
     pub fn show(&mut self, ui: &mut Ui) {
         if self.engine.poll() {
             self.take_events();
@@ -1043,6 +1135,7 @@ impl RePixelApp {
         self.show_about(ui);
         self.show_download_window(ui);
         panels::export_window(ui, self);
+        presets::show(ui, self);
         download_failed::show(ui, self);
     }
 
@@ -1089,13 +1182,7 @@ impl RePixelApp {
         let installed_version = version.filter(|v| is_installed(*v));
         let title = match model {
             DownloadModel::FineDetail | DownloadModel::FineDetailLight if installed.iter().any(|(_, ready)| *ready) => tr.t("Fine Detail Version"),
-            DownloadModel::FineDetail | DownloadModel::FineDetailLight => format!("{} {}", tr.t("Download"), tr.t(UpscaleModel::FineDetail.label())),
-            DownloadModel::Faces => tr.t("Download Face Model"),
-            DownloadModel::Dust => tr.t("Download Dust and Color Model"),
-            DownloadModel::Compression => tr.t("Download Compression Repair Model"),
-            DownloadModel::General if window.denoise_only => tr.t("Download Denoise Weights"),
-            // The model's name in the panel, in our own words; the facts and files below credit its publisher.
-            _ => format!("{} {}", tr.t("Download"), tr.t(panel_name(model))),
+            _ => download_title(&tr, model, window.denoise_only),
         };
         let must_accept = offer.files.iter().any(|f| f.accept_required);
         let refusal = offer.needs.as_ref().and_then(|n| n.refusal.clone());
@@ -1254,6 +1341,18 @@ fn panel_name(model: DownloadModel) -> &'static str {
     match UpscaleModel::EVERY.into_iter().find(|&m| DownloadModel::upscaler(m) == model) {
         Some(upscaler) => upscaler.label(),
         None => model.label(),
+    }
+}
+
+/// "Download" and `model` as the panel calls it, in our own words (`denoise_only`: only General's denoise weights).
+pub(crate) fn download_title(tr: &Tr, model: DownloadModel, denoise_only: bool) -> String {
+    match model {
+        DownloadModel::FineDetail | DownloadModel::FineDetailLight => format!("{} {}", tr.t("Download"), tr.t(UpscaleModel::FineDetail.label())),
+        DownloadModel::Faces => tr.t("Download Face Model"),
+        DownloadModel::Dust => tr.t("Download Dust and Color Model"),
+        DownloadModel::Compression => tr.t("Download Compression Repair Model"),
+        DownloadModel::General if denoise_only => tr.t("Download Denoise Weights"),
+        _ => format!("{} {}", tr.t("Download"), tr.t(panel_name(model))),
     }
 }
 

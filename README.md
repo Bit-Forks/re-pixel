@@ -44,6 +44,7 @@ compressed for this example (`samples/sample-compressed.jpg`). These screenshots
 - **Any output size:** a scale factor, or an exact width or height.
 - **Batch processing:** queue many images, enhance them all, and export as PNG or JPEG. Exports can keep the
   original files' dates and the photos' own information (EXIF). Originals are never overwritten.
+- **Presets:** save all the settings under a name and use them again on any image, in the app and on the command line.
 - **Compare:** Original, Enhanced, Split and Side by Side views, with zoom and pan.
 - **Crop, rotate, flip and straighten** before enlarging.
 - **Large images:** processed in seamless tiles in the background, with progress and Stop.
@@ -145,6 +146,7 @@ repixel-cli models download general                     # install a model
 repixel-cli upscale photo.jpg                           # 4×, saved as photo-repixel.png beside it
 repixel-cli upscale --model art --width 4000 drawing.png
 repixel-cli upscale --model fine-detail --creativity 2 portrait.jpg
+repixel-cli upscale --preset "Halftone Remove" scan.jpg   # with the settings of a saved preset
 ```
 
 More in [docs/automation.md](docs/automation.md).

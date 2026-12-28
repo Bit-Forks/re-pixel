@@ -1,5 +1,7 @@
 //! The engine: state, services, the command dispatcher and the event queue.
 
+mod presets;
+
 use crate::commands::{
     Availability, ColorizeEstimate, Command, DownloadModel, DustEstimate, FileTerms, ModelElsewhere, ModelFacts, ModelPart, Needs, Outcome, SaveTo, Skipped,
     UnreadCard,
@@ -245,9 +247,11 @@ impl Engine {
         match command {
             Command::FileOpen { paths } => self.open(paths),
             Command::FileOpenFolder { path } => self.open_folder(&path),
-            Command::ImageInspect { id } => self.state.image(id).map(|i| Outcome::Image { image: i.summary() }).ok_or(EngineError::UnknownImage(id)),
+            Command::ImageInspect { id } => {
+                self.state.image(id).map(|i| Outcome::Image { image: i.summary(self.state.fine_detail_version) }).ok_or(EngineError::UnknownImage(id))
+            }
             Command::ImageList => Ok(Outcome::Images {
-                images: self.state.images.iter().map(ImageEntry::summary).collect(),
+                images: self.state.images.iter().map(|i| i.summary(self.state.fine_detail_version)).collect(),
                 selected: self.state.selected,
                 selection: self.state.selection.clone(),
             }),
@@ -329,6 +333,11 @@ impl Engine {
             Command::ModelsCard => self.graphics_cards(),
             Command::ModelsSetCard { card } => self.set_graphics_card(Some(&card)),
             Command::ModelsResetCard => self.set_graphics_card(None),
+            Command::PresetsList => Ok(self.list_presets()),
+            Command::PresetsSave { name, replace } => self.save_preset(&name, replace),
+            Command::PresetsApply { name } => self.apply_preset(&name),
+            Command::PresetsRename { name, to } => self.rename_preset(&name, &to),
+            Command::PresetsDelete { name } => self.delete_preset(&name),
         }
     }
 
@@ -391,11 +400,12 @@ impl Engine {
                 has_alpha: info.has_alpha,
                 result: None,
                 settings: self.state.settings,
+                preset: self.state.preset.clone(),
                 crop: None,
                 orientation: Orientation::default(),
                 straighten: Straighten::default(),
             };
-            opened.push(entry.summary());
+            opened.push(entry.summary(self.state.fine_detail_version));
             self.state.images.push(entry);
         }
         if !opened.is_empty() {
@@ -533,10 +543,12 @@ impl Engine {
     /// Gives every open image the selected image's settings.
     fn apply_to_all(&mut self) -> Outcome {
         let settings = self.state.current();
+        let preset = self.state.current_preset().cloned();
         let mut changed = false;
         for image in &mut self.state.images {
-            changed |= image.settings != settings;
+            changed |= image.settings != settings || image.preset != preset;
             image.settings = settings;
+            image.preset = preset.clone();
         }
         if changed {
             self.events.push(Event::SettingsChanged);
@@ -1339,7 +1351,12 @@ mod tests {
     }
 
     fn engine_with(names: &[&str]) -> Engine {
-        let mut e = Engine::new(Services::none().with_probe(NameProbe));
+        engine_over(Services::none(), names)
+    }
+
+    /// `services` with images called `names` open, the first selected.
+    pub(super) fn engine_over(services: Services, names: &[&str]) -> Engine {
+        let mut e = Engine::new(services.with_probe(NameProbe));
         e.execute(Command::FileOpen { paths: names.iter().map(|n| PathBuf::from(format!("/photos/{n}"))).collect() }).unwrap();
         e.drain_events();
         e

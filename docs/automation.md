@@ -42,6 +42,11 @@ repixel-cli models card "RTX 3070"                        # the models run on th
 repixel-cli models card --automatic                       # RePixel picks the card again
 repixel-cli upscale --model fine-detail --creativity 2 photo.jpg   # draw new detail, gently; prints what it will take first
 repixel-cli upscale --denoise 40 --repair-compression 70 photo.jpg   # keep more grain; repair JPEG first
+repixel-cli presets save "Halftone Remove" --model fine-detail --creativity 2 --scale 1 --detail 3   # name a set of settings
+repixel-cli upscale --preset "Halftone Remove" scan.jpg   # use them; an option given beside --preset wins
+repixel-cli presets list                                  # the saved presets and what each holds (the app's too)
+repixel-cli presets rename "Halftone Remove" Halftone
+repixel-cli presets delete Halftone
 repixel-cli upscale --dust only scan.png                # remove dust and scratches and change nothing else
 repixel-cli upscale --colorize only old-photo.jpg       # colorize a black and white picture and change nothing else
 repixel-cli upscale --crop 400,300,1280,720 photo.jpg   # enlarge only the 1280 × 720 part whose top-left is at 400, 300
@@ -124,9 +129,24 @@ Engine commands for enhancement settings:
   reason) until the face model can run; results report `faces` (how many were restored);
 - `enhance.set_scale`.
 
+Engine commands for presets, which hold all of an image's settings under a name (not its crop or how it is turned, the export
+choices, or the version of Photo or Fine detail). The app and `repixel-cli` share them:
+- `presets.list`: each preset's `name` and `settings`, or the `problem` that keeps it from being used. `kept` is false when
+  presets last only until the session ends (`REPIXEL_CONFIG_DIR` set to nothing);
+- `presets.save` (`{"name":"Halftone Remove"}`): saves the current settings. A name that is taken is refused unless
+  `"replace": true` is given. Names that differ only in capital letters are the same;
+- `presets.apply` (`{"name":"Halftone Remove"}`): gives the settings to the selected images and the next one opened. A preset
+  with an unknown model, setting or value is refused with the reason, and nothing changes. `needs` lists the models it uses that
+  cannot run yet (`model`, as `models.download` takes it, and the `reason`);
+- `presets.rename` (`{"name":"Halftone Remove","to":"Halftone"}`) and `presets.delete` (`{"name":"Halftone"}`).
+
+`image.list` reports the `preset` each image was given, and whether a setting was `changed` since.
+
 `repixel-cli upscale` takes the same as `--model general|photo|web-photo|art|text|fine-detail`, `--creativity 0-8` (by
 default 4 with the full version of Fine detail and 6 with the light one), `--fine-detail-version full|light` (the one installed by default), `--detail auto|full|2|3|4` (Auto by default), `--faces` and `--face-strength 0-100` (80 by default), `--dust off|first|only`, `--colorize off|first|only` and
-`--color-strength 0-100` (75 by default). Before each picture that `fine-detail` enlarges, or that is cleaned or colorized, it
+`--color-strength 0-100` (75 by default). `--preset NAME` starts from a saved preset instead of these defaults: an option given
+beside it wins, and `--no-faces` turns off faces a preset restores. `repixel-cli presets save NAME` takes the same setting
+options, and `--replace` to save over a preset. Before each picture that `fine-detail` enlarges, or that is cleaned or colorized, it
 prints the estimate.
 
 Engine commands for enhancement:

@@ -20,16 +20,18 @@ pub mod engine;
 pub mod error;
 pub mod events;
 mod jobs;
+pub mod presets;
 pub mod services;
 pub mod state;
 
 pub use commands::{
     Availability, COMMANDS, ColorizeEstimate, Command, CommandInfo, CommandKind, DownloadModel, DustEstimate, FileTerms, ModelElsewhere, ModelFacts, ModelPart,
-    Needs, Outcome, SaveTo, Skipped, UnreadCard,
+    Needs, Outcome, PresetEntry, PresetNeed, SaveTo, Skipped, UnreadCard,
 };
 pub use engine::{DEFAULT_RESULT_BUDGET, Engine};
 pub use error::EngineError;
 pub use events::Event;
 pub use jobs::Waker;
+pub use presets::Presets;
 pub use services::{CodecProbe, ImageProbe, ProbeError, ProbedImage, Services};
-pub use state::{ImageEntry, ImageSummary, JobEntry, JobKind, ResultInfo, State};
+pub use state::{ChosenPreset, ImageEntry, ImageSummary, JobEntry, JobKind, PresetUse, ResultInfo, State};
