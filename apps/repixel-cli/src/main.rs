@@ -12,10 +12,10 @@
 
 use clap::{Parser, Subcommand, ValueEnum};
 use repixel_core::{
-    Colorize, CropRatio, DEFAULT_COLOR_STRENGTH, DustRemoval, EnhanceSettings, ExportFormat, ExportSpec, FaceRestore, FineDetailVersion, JobId, JobState,
-    JpegQuality, MAX_RATIO_SIDE, Orientation, PhotoInfo, PhotoVersion, Region, ScaleRequest, SourceDetail, Straighten, UpscaleModel,
+    Colorize, CropRatio, DustRemoval, EnhanceSettings, ExportFormat, ExportSpec, FaceRestore, FineDetailVersion, JobId, JobState, JpegQuality, MAX_RATIO_SIDE,
+    Orientation, PhotoInfo, PhotoVersion, Region, ScaleRequest, SourceDetail, Straighten, UpscaleModel,
 };
-use repixel_engine::{COMMANDS, Command, DownloadModel, Engine, JobEntry, JobKind, Outcome, Services, UnreadCard};
+use repixel_engine::{COMMANDS, Command, DownloadModel, Engine, EngineError, JobEntry, JobKind, Outcome, Presets, Services, UnreadCard};
 use repixel_inference::Inference;
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -54,15 +54,12 @@ enum Cmd {
     Upscale {
         #[arg(required = true, value_name = "FILE")]
         files: Vec<PathBuf>,
-        /// Enlarge by this factor (the default is 4).
-        #[arg(long, conflicts_with_all = ["width", "height"])]
-        scale: Option<f64>,
-        /// Make the result this wide, keeping the proportions.
-        #[arg(long, conflicts_with = "height")]
-        width: Option<u32>,
-        /// Make the result this tall, keeping the proportions.
-        #[arg(long)]
-        height: Option<u32>,
+        /// Start from the settings of this saved preset (`repixel-cli presets list`). An option given here as well wins over
+        /// the preset's.
+        #[arg(long, value_name = "NAME")]
+        preset: Option<String>,
+        #[command(flatten)]
+        settings: SettingsArgs,
         /// Write the results into this folder instead of beside their sources.
         #[arg(long, value_name = "DIR")]
         out: Option<PathBuf>,
@@ -86,61 +83,14 @@ enum Cmd {
         /// With --keep-photo-info, keep where the photo was taken (GPS) as well.
         #[arg(long, requires = "keep_photo_info")]
         keep_location: bool,
-        /// The model: general (small and fast, for slightly soft photos), photo (fur, foliage and landscapes, also
-        /// noisy or compressed; needs a graphics card), web-photo (downscaled, recompressed web photos; needs a
-        /// graphics card), art (drawings, anime, cartoons), text (screenshots and scans, 2× per pass; needs a
-        /// graphics card) or fine-detail (a generative model that draws new detail at 1×, 2× or 4×; the slowest by
-        /// far, about 40 s a 1024-px tile on an M4 and 45 s on an RTX 3070, longer on smaller cards; a Mac with 16 GB
-        /// of memory, or a Windows PC with 16 GB and a graphics card with 4 GB of its own: `models download fine-detail`;
-        /// a PC with 8 GB runs its light version: `models download fine-detail-light`).
-        #[arg(long, value_enum, default_value_t = ModelArg::General)]
-        model: ModelArg,
-        /// How much new detail fine-detail draws: 0 (closest to the picture; for text and faces) to 8. Without it, 4 with
-        /// the full version and 6 with the light one. Other models ignore it.
-        #[arg(long, value_parser = clap::value_parser!(u8).range(0..=8))]
-        creativity: Option<u8>,
         /// Which model photo runs: detailed (a transformer, the most detail; recommended) or faster (Real-ESRGAN
-        /// x4plus, about twice as fast, softer; `models download photo-faster` fetches it).
+        /// x4plus, about twice as fast, softer; `models download photo-faster` fetches it). Not part of a preset.
         #[arg(long, value_enum, default_value_t = PhotoVersionArg::Detailed)]
         photo_version: PhotoVersionArg,
         /// Which model fine-detail runs: full (the most detail) or light (half the size, for a PC with 8 GB of memory).
-        /// Without it, the one that is installed; the full one where both are.
+        /// Without it, the one that is installed; the full one where both are. Not part of a preset.
         #[arg(long, value_enum)]
         fine_detail_version: Option<FineDetailVersionArg>,
-        /// The picture's real detail: auto (shrink a picture that was enlarged before; fine-detail takes it as it
-        /// is), full (as it is), or 2, 3, 4 (shrink by that much first).
-        #[arg(long, default_value = "auto", value_parser = parse_detail)]
-        detail: SourceDetail,
-        /// Restore faces after enlarging (needs the face model: `repixel-cli models download faces`).
-        #[arg(long)]
-        faces: bool,
-        /// How much of each restored face to use, in percent.
-        #[arg(long, default_value_t = 80, value_parser = clap::value_parser!(u8).range(0..=100))]
-        face_strength: u8,
-        /// Sharpen the enlarged picture by this much, in percent (0: not at all).
-        #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(0..=100))]
-        sharpen: u8,
-        /// How strongly the General model removes noise, in percent (100: as published; lower keeps grain; needs its
-        /// denoise weights, which `models download general` fetches).
-        #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u8).range(0..=100))]
-        denoise: u8,
-        /// Repair JPEG artefacts before enlarging by this much, in percent (0: off; needs the repair model, which
-        /// `models download compression` fetches).
-        #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(0..=100))]
-        repair_compression: u8,
-        /// Remove dust spots, hairs and scratches, as on a scan of film (slow; needs the dust model, which
-        /// `models download dust` fetches): off; first, then enlarge the picture; or only, which does nothing else, so
-        /// the picture keeps its size and every other pixel, and the size, model, face and sharpening options do nothing.
-        #[arg(long, value_enum, default_value_t = StepArg::Off)]
-        dust: StepArg,
-        /// Colorize a black and white picture (needs the dust model, which does both: `models download dust` fetches it): off;
-        /// first, then enlarge the picture; or only, which does nothing else, so the picture keeps its size. The colors are a
-        /// guess, not the ones that were there; colors the picture has are replaced. Its light stays as it is.
-        #[arg(long, value_enum, default_value_t = StepArg::Off)]
-        colorize: StepArg,
-        /// How strong the colors of a colorized picture are, in percent (0: none; 100: as the model draws them).
-        #[arg(long, default_value_t = DEFAULT_COLOR_STRENGTH, value_parser = clap::value_parser!(u8).range(0..=100))]
-        color_strength: u8,
         /// Enlarge only this part of each image: its left and top edges and its width and height, in the picture's
         /// pixels once it is turned (`--rotate`, `--flip`).
         #[arg(long, value_name = "X,Y,WIDTH,HEIGHT", value_parser = parse_crop)]
@@ -159,12 +109,142 @@ enum Cmd {
         #[arg(long, value_name = "DEGREES", allow_hyphen_values = true, value_parser = parse_straighten)]
         straighten: Option<Straighten>,
     },
+    /// Saved presets: the settings of a run under a name, shared with the desktop app. `upscale --preset NAME` uses one.
+    Presets {
+        #[command(subcommand)]
+        command: PresetsCmd,
+    },
     /// Run engine commands, given in their JSON form, in order in one session. A command that starts a background
     /// job (enhance.run, export.run) is waited for before the next one runs.
     Run {
         /// Commands such as '{"command":"enhance.set_scale","args":{"request":{"kind":"factor","factor":2}}}'.
         #[arg(required = true, value_name = "JSON")]
         commands: Vec<String>,
+    },
+}
+
+/// The settings of a run, as a preset holds them. Each is `None` when it was not given, so the preset's, or the usual one,
+/// is kept.
+#[derive(clap::Args)]
+#[command(next_help_heading = "Settings (what a preset holds)")]
+struct SettingsArgs {
+    /// Enlarge by this factor [default: 4].
+    #[arg(long, conflicts_with_all = ["width", "height"])]
+    scale: Option<f64>,
+    /// Make the result this wide, keeping the proportions.
+    #[arg(long, conflicts_with = "height")]
+    width: Option<u32>,
+    /// Make the result this tall, keeping the proportions.
+    #[arg(long)]
+    height: Option<u32>,
+    /// The model: general (small and fast, for slightly soft photos), photo (fur, foliage and landscapes, also
+    /// noisy or compressed; needs a graphics card), web-photo (downscaled, recompressed web photos; needs a
+    /// graphics card), art (drawings, anime, cartoons), text (screenshots and scans, 2× per pass; needs a
+    /// graphics card) or fine-detail (a generative model that draws new detail at 1×, 2× or 4×; the slowest by
+    /// far, about 40 s a 1024-px tile on an M4 and 45 s on an RTX 3070, longer on smaller cards; a Mac with 16 GB
+    /// of memory, or a Windows PC with 16 GB and a graphics card with 4 GB of its own: `models download fine-detail`;
+    /// a PC with 8 GB runs its light version: `models download fine-detail-light`) [default: general].
+    #[arg(long, value_enum)]
+    model: Option<ModelArg>,
+    /// How much new detail fine-detail draws: 0 (closest to the picture; for text and faces) to 8. Without it, 4 with
+    /// the full version and 6 with the light one. Other models ignore it.
+    #[arg(long, value_parser = clap::value_parser!(u8).range(0..=8))]
+    creativity: Option<u8>,
+    /// The picture's real detail: auto (shrink a picture that was enlarged before; fine-detail takes it as it
+    /// is), full (as it is), or 2, 3, 4 (shrink by that much first) [default: auto].
+    #[arg(long, value_parser = parse_detail)]
+    detail: Option<SourceDetail>,
+    /// Restore faces after enlarging (needs the face model: `repixel-cli models download faces`).
+    #[arg(long, conflicts_with = "no_faces")]
+    faces: bool,
+    /// Leave faces as they are, when the preset restores them.
+    #[arg(long)]
+    no_faces: bool,
+    /// How much of each restored face to use, in percent [default: 80].
+    #[arg(long, value_parser = clap::value_parser!(u8).range(0..=100))]
+    face_strength: Option<u8>,
+    /// Sharpen the enlarged picture by this much, in percent (0: not at all) [default: 0].
+    #[arg(long, value_parser = clap::value_parser!(u8).range(0..=100))]
+    sharpen: Option<u8>,
+    /// How strongly the General model removes noise, in percent (100: as published; lower keeps grain; needs its
+    /// denoise weights, which `models download general` fetches) [default: 100].
+    #[arg(long, value_parser = clap::value_parser!(u8).range(0..=100))]
+    denoise: Option<u8>,
+    /// Repair JPEG artefacts before enlarging by this much, in percent (0: off; needs the repair model, which
+    /// `models download compression` fetches) [default: 0].
+    #[arg(long, value_parser = clap::value_parser!(u8).range(0..=100))]
+    repair_compression: Option<u8>,
+    /// Remove dust spots, hairs and scratches, as on a scan of film (slow; needs the dust model, which
+    /// `models download dust` fetches): off; first, then enlarge the picture; or only, which does nothing else, so
+    /// the picture keeps its size and every other pixel, and the size, model, face and sharpening options do nothing
+    /// [default: off].
+    #[arg(long, value_enum)]
+    dust: Option<StepArg>,
+    /// Colorize a black and white picture (needs the dust model, which does both: `models download dust` fetches it): off;
+    /// first, then enlarge the picture; or only, which does nothing else, so the picture keeps its size. The colors are a
+    /// guess, not the ones that were there; colors the picture has are replaced. Its light stays as it is [default: off].
+    #[arg(long, value_enum)]
+    colorize: Option<StepArg>,
+    /// How strong the colors of a colorized picture are, in percent (0: none; 100: as the model draws them) [default: 75].
+    #[arg(long, value_parser = clap::value_parser!(u8).range(0..=100))]
+    color_strength: Option<u8>,
+}
+
+impl SettingsArgs {
+    /// The commands that set every setting: what was given, and `base`'s where nothing was.
+    fn commands(&self, base: EnhanceSettings) -> Vec<Command> {
+        let request = match (self.scale, self.width, self.height) {
+            (_, Some(width), _) => ScaleRequest::Width { width },
+            (_, _, Some(height)) => ScaleRequest::Height { height },
+            (Some(factor), ..) => ScaleRequest::Factor { factor },
+            _ => base.scale,
+        };
+        let faces = FaceRestore { restore: !self.no_faces && (self.faces || base.faces.restore), strength: self.face_strength.unwrap_or(base.faces.strength) };
+        let mut commands = vec![
+            Command::EnhanceSetScale { request },
+            Command::EnhanceSetModel { model: self.model.map_or(base.model, UpscaleModel::from) },
+            Command::EnhanceSetDetail { detail: self.detail.unwrap_or(base.detail) },
+            Command::EnhanceSetFaces { faces },
+            Command::EnhanceSetSharpen { amount: self.sharpen.unwrap_or(base.sharpen) },
+            Command::EnhanceSetDenoise { amount: self.denoise.unwrap_or(base.denoise) },
+            Command::EnhanceSetCompression { amount: self.repair_compression.unwrap_or(base.compression) },
+            Command::EnhanceSetDust { dust: self.dust.map_or(base.dust, DustRemoval::from) },
+            Command::EnhanceSetColorize { colorize: self.colorize.map_or(base.colorize, Colorize::from) },
+            Command::EnhanceSetColorStrength { amount: self.color_strength.unwrap_or(base.color_strength) },
+        ];
+        // One never chosen stays the usual one of the version that runs.
+        commands.extend(self.creativity.map(|level| Command::EnhanceSetCreativity { level }));
+        commands
+    }
+}
+
+#[derive(Subcommand)]
+enum PresetsCmd {
+    /// List the saved presets and what each holds. One that cannot be used is listed with the reason.
+    List,
+    /// Save settings as a preset: the ones given here, and the usual ones for the rest. Crop, turns, straightening, the file
+    /// format and the versions of photo and fine-detail are not part of a preset.
+    Save {
+        /// The preset's name.
+        #[arg(value_name = "NAME")]
+        name: String,
+        /// Replace the preset that has this name.
+        #[arg(long)]
+        replace: bool,
+        #[command(flatten)]
+        settings: SettingsArgs,
+    },
+    /// Give a preset another name.
+    Rename {
+        #[arg(value_name = "NAME")]
+        name: String,
+        #[arg(value_name = "NEW_NAME")]
+        to: String,
+    },
+    /// Delete a preset.
+    Delete {
+        #[arg(value_name = "NAME")]
+        name: String,
     },
 }
 
@@ -460,9 +540,8 @@ fn main() -> ExitCode {
         Cmd::Inspect { files } => vec![Ok(Command::FileOpen { paths: files })],
         Cmd::Upscale {
             files,
-            scale,
-            width,
-            height,
+            preset,
+            settings,
             out,
             format,
             quality,
@@ -470,31 +549,14 @@ fn main() -> ExitCode {
             keep_file_date,
             keep_photo_info,
             keep_location,
-            model,
-            creativity,
             photo_version,
             fine_detail_version,
-            detail,
-            faces,
-            face_strength,
-            sharpen,
-            denoise,
-            repair_compression,
-            dust,
-            colorize,
-            color_strength,
             crop,
             crop_ratio,
             rotate,
             flip,
             straighten,
         } => {
-            let request = match (scale, width, height) {
-                (_, Some(width), _) => ScaleRequest::Width { width },
-                (_, _, Some(height)) => ScaleRequest::Height { height },
-                (Some(factor), ..) => ScaleRequest::Factor { factor },
-                _ => ScaleRequest::default(),
-            };
             let format = match format {
                 Format::Png => ExportFormat::Png,
                 Format::Jpeg => match JpegQuality::new(quality) {
@@ -505,21 +567,15 @@ fn main() -> ExitCode {
                     }
                 },
             };
-            let mut setup = vec![
-                Command::EnhanceSetScale { request },
-                Command::ModelsSetPhotoVersion { version: photo_version.into() },
-                Command::EnhanceSetModel { model: model.into() },
-                Command::EnhanceSetDetail { detail },
-                Command::EnhanceSetFaces { faces: FaceRestore { restore: faces, strength: face_strength } },
-                Command::EnhanceSetSharpen { amount: sharpen },
-                Command::EnhanceSetDenoise { amount: denoise },
-                Command::EnhanceSetCompression { amount: repair_compression },
-                Command::EnhanceSetDust { dust: dust.into() },
-                Command::EnhanceSetColorize { colorize: colorize.into() },
-                Command::EnhanceSetColorStrength { amount: color_strength },
-            ];
-            setup.extend(creativity.map(|level| Command::EnhanceSetCreativity { level }));
-            setup.extend(fine_detail_version.map(|v| Command::ModelsSetFineDetailVersion { version: v.into() }));
+            // The versions first: which model a preset needs depends on them.
+            let mut first = vec![Ok(Command::ModelsSetPhotoVersion { version: photo_version.into() })];
+            first.extend(fine_detail_version.map(|v| Ok(Command::ModelsSetFineDetailVersion { version: v.into() })));
+            first.extend(preset.map(|name| Ok(Command::PresetsApply { name })));
+            let status = run_all(&mut engine, first, cli.json);
+            if status != ExitCode::SUCCESS {
+                return status;
+            }
+            let setup = settings.commands(engine.state().current());
             let crop = match (crop, crop_ratio) {
                 (_, Some(ratio)) => Some(Crop::Ratio(ratio)),
                 (Some(region), None) => Some(Crop::Region(region)),
@@ -540,6 +596,30 @@ fn main() -> ExitCode {
             };
             return upscale(&mut engine, files, setup, crop, ExportSpec { format, suffix, keep_file_date, photo_info }, out, cli.json);
         }
+        Cmd::Presets { command: PresetsCmd::List } => vec![Ok(Command::PresetsList)],
+        Cmd::Presets { command: PresetsCmd::Save { name, replace, settings } } => {
+            // Only the save is reported: the settings are what it saves.
+            for command in settings.commands(EnhanceSettings::default()) {
+                if let Err(e) = engine.execute(command) {
+                    return failed(&e, cli.json);
+                }
+            }
+            match engine.execute(Command::PresetsSave { name, replace }) {
+                Ok(saved) => {
+                    print(&saved, cli.json);
+                    return ExitCode::SUCCESS;
+                }
+                Err(e) => {
+                    let status = failed(&e, cli.json);
+                    if matches!(e, EngineError::PresetExists(_)) {
+                        eprintln!("repixel-cli: --replace saves over it");
+                    }
+                    return status;
+                }
+            }
+        }
+        Cmd::Presets { command: PresetsCmd::Rename { name, to } } => vec![Ok(Command::PresetsRename { name, to })],
+        Cmd::Presets { command: PresetsCmd::Delete { name } } => vec![Ok(Command::PresetsDelete { name })],
         Cmd::Run { commands } => commands.iter().map(|c| Command::from_json(c)).collect(),
     };
     run_all(&mut engine, commands, cli.json)
@@ -624,7 +704,7 @@ fn services(ai_store: Option<&std::path::Path>) -> Result<Services, String> {
     if let Err(e) = inference.carry_over_model_ids() {
         eprintln!("repixel-cli: {e}");
     }
-    Ok(Services::standard(Some(inference)))
+    Ok(Services::standard(Some(inference)).with_presets(Presets::standard()))
 }
 
 /// Runs each command in order and stops at the first that fails. A job a command starts is waited for, with its
@@ -653,16 +733,19 @@ fn run_all(engine: &mut Engine, commands: Vec<Result<Command, repixel_engine::En
         };
         match result {
             Ok(outcome) => print(&outcome, json),
-            Err(e) => {
-                if json {
-                    println!("{}", serde_json::json!({ "result": "error", "message": e.to_string() }));
-                }
-                eprintln!("repixel-cli: {e}");
-                return ExitCode::FAILURE;
-            }
+            Err(e) => return failed(&e, json),
         }
     }
     ExitCode::SUCCESS
+}
+
+/// Reports a refused command, and the exit code for it.
+fn failed(e: &repixel_engine::EngineError, json: bool) -> ExitCode {
+    if json {
+        println!("{}", serde_json::json!({ "result": "error", "message": e.to_string() }));
+    }
+    eprintln!("repixel-cli: {e}");
+    ExitCode::FAILURE
 }
 
 /// Waits until every job from index `from` on has ended (jobs queued meanwhile included) and returns them.
@@ -740,6 +823,9 @@ fn describe(i: &repixel_engine::ImageSummary) -> String {
     parts.push(format!("{} bytes", i.file_bytes));
     if let Some(crop) = i.crop {
         parts.push(format!("cropped to {crop}"));
+    }
+    if let Some(preset) = &i.preset {
+        parts.push(format!("preset {}{}", preset.name, if preset.changed { " (changed)" } else { "" }));
     }
     parts.join(" ")
 }
@@ -849,6 +935,32 @@ fn text(outcome: &repixel_engine::Outcome) -> String {
             }
             lines.join("\n")
         }
+        Outcome::Presets { presets, kept } => {
+            let mut lines: Vec<String> = presets
+                .iter()
+                .map(|p| match (&p.settings, &p.problem) {
+                    (Some(settings), _) => format!("{}: {}", p.name, describe_settings(settings)),
+                    (None, problem) => format!("{} cannot be used: {}", p.name, problem.as_deref().unwrap_or("it cannot be read")),
+                })
+                .collect();
+            if lines.is_empty() {
+                lines.push("no presets".to_owned());
+            }
+            lines.extend((!kept).then(|| NOT_KEPT.to_owned()));
+            lines.join("\n")
+        }
+        Outcome::PresetSaved { name, settings, replaced, kept } => {
+            let mut lines = vec![format!("{} {name}: {}", if *replaced { "replaced" } else { "saved" }, describe_settings(settings))];
+            lines.extend((!kept).then(|| NOT_KEPT.to_owned()));
+            lines.join("\n")
+        }
+        Outcome::PresetApplied { name, settings, needs } => {
+            let mut lines = vec![format!("preset {name}: {}", describe_settings(settings))];
+            lines.extend(
+                needs.iter().map(|n| format!("it needs a model that cannot run now (`repixel-cli models download {}`): {}", download_name(n.model), n.reason)),
+            );
+            lines.join("\n")
+        }
         Outcome::Terms { files, bytes, needs, facts } => {
             let mut lines = describe_facts(facts);
             lines.push(format!("downloads {} from its publishers:", size(*bytes)));
@@ -868,6 +980,61 @@ fn text(outcome: &repixel_engine::Outcome) -> String {
             lines.join("\n")
         }
     }
+}
+
+/// Said where presets do not outlast the command.
+const NOT_KEPT: &str = "not kept: REPIXEL_CONFIG_DIR is set to nothing, so presets last only as long as this command";
+
+/// What `models download` calls `model`.
+fn download_name(model: DownloadModel) -> String {
+    let arg = DownloadArg::value_variants().iter().find(|a| DownloadModel::from(**a) == model);
+    arg.and_then(ValueEnum::to_possible_value).map(|v| v.get_name().to_owned()).unwrap_or_default()
+}
+
+/// A preset's settings in a line: the model and size, and what is not as usual.
+fn describe_settings(s: &EnhanceSettings) -> String {
+    let mut parts = Vec::new();
+    match s.dust {
+        DustRemoval::Off => {}
+        DustRemoval::First => parts.push("dust and scratches removed first".to_owned()),
+        DustRemoval::Only => parts.push("only dust and scratches removed".to_owned()),
+    }
+    match s.colorize {
+        Colorize::Off => {}
+        Colorize::First => parts.push(format!("colorized first at {}%", s.color_strength)),
+        Colorize::Only => parts.push(format!("only colorized, at {}%", s.color_strength)),
+    }
+    if !s.enlarges() {
+        return parts.join(", ");
+    }
+    if s.compression > 0 {
+        parts.push(format!("compression repaired at {}%", s.compression));
+    }
+    parts.push(s.model.label().to_lowercase());
+    parts.push(match s.scale {
+        ScaleRequest::Factor { factor } => format!("{factor}x"),
+        ScaleRequest::Width { width } => format!("{width} pixels wide"),
+        ScaleRequest::Height { height } => format!("{height} pixels tall"),
+        ScaleRequest::Exact { width, height } => format!("{width}x{height} pixels"),
+    });
+    match s.detail {
+        SourceDetail::Auto => {}
+        SourceDetail::Full => parts.push("real detail as it is".to_owned()),
+        SourceDetail::Shrink { factor } => parts.push(format!("real detail 1/{factor}")),
+    }
+    if let Some(level) = s.creativity.filter(|_| s.model == UpscaleModel::FineDetail) {
+        parts.push(format!("new detail {level}"));
+    }
+    if s.model == UpscaleModel::General && s.denoise < 100 {
+        parts.push(format!("denoise {}%", s.denoise));
+    }
+    if s.faces.restore {
+        parts.push(format!("faces restored at {}%", s.faces.strength));
+    }
+    if s.sharpen > 0 {
+        parts.push(format!("sharpened by {}%", s.sharpen));
+    }
+    parts.join(", ")
 }
 
 /// What a model is, in lines: its name and maker, then its size, precision, method, scales and training data where

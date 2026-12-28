@@ -2,3 +2,4 @@
 
 mod ai_widgets;
 mod app;
+mod presets;

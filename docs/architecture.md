@@ -20,8 +20,8 @@ workspace crate missing from the table in `xtask/src/layers.rs` fails the check.
 | L1 | `repixel-upscale-candle` | Real-ESRGAN's SRVGGNetCompact on Candle (Metal / CPU) as a `craft-ai-engine` runner, and the `.pth` → safetensors converter; for upstream extraction | built |
 | L2 | `repixel-inference` | The `AiClient` (with the Candle, Burn and diffusion runners registered), RePixel's roles and tools (`upscale-image`, `upscale-web-photo`, `restore-faces`, `remove-dust`), model install through the shared tool desk, the face model's download from its publishers once its terms are accepted, one tile or face as one client job | built |
 | L3 | `repixel-enhancement` | The upscale pipeline: tiles through a `TileRunner`, reassembly, resampling to the size asked for (craft-develop), alpha, progress and cancellation; a model's native scale chosen among several, and the work a run will take worked out before it starts (`workload`); face restoration after it through a `FaceRestorer`; dust and scratches removed before it, changing only the damaged pixels (`remove_dust`), and black and white pictures colorized, keeping their light (`colorize`) | built |
-| L3 | `repixel-jobs` | Batch queue, presets, previews | Phase 4 |
-| L4 | `repixel-engine` | Authoritative state, the command registry, events, services | built |
+| L3 | `repixel-jobs` | Batch queue, previews | Phase 4 |
+| L4 | `repixel-engine` | Authoritative state, the command registry, events, services, named presets | built |
 | L5 | `repixel-ui-egui` | The desktop interface on the Craft framework: shell, viewport (framework canvas), queue, dialogs, drops, background decoding | built |
 | L5 | `repixel-automation` | MCP over craft-mcp-server | Phase 6 |
 | — | `repixel`, `repixel-cli`, `xtask` | Executables and the gate | built |
@@ -132,7 +132,8 @@ Menus (`crates/ui-egui/src/menus.rs`) are one craft-menu model laid out per plat
 the framework's in-window bar elsewhere. Every item, button and key runs a registered command
 (`crates/ui-egui/src/commands.rs`) through `RePixelApp::run_command`. Settings (`crates/ui-egui/src/settings.rs`) are
 a craft-settings store edited by the framework's Preferences window (`SettingsDocument`); they hold the appearance,
-the starting scale and which regions show, and window placement is kept beside them. Nothing
+the starting scale and which regions show, and window placement is kept beside them. Presets are kept there too, but by the
+engine (`crates/engine/src/presets.rs`, over craft-settings' preset folder), so the CLI reads them as well. Nothing
 expensive runs at startup: no model loads and no network request is made. `models.status` reads the shared store
 file once.
 

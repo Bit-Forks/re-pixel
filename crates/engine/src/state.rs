@@ -6,6 +6,33 @@ use repixel_core::{
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// The preset an image was given, with its settings as they are saved: when the image's differ, they were changed since.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChosenPreset {
+    /// Its name.
+    pub name: String,
+    /// Its settings.
+    pub settings: EnhanceSettings,
+}
+
+impl ChosenPreset {
+    /// How `settings` stand to it, with `version` the one Fine detail runs: a strength never chosen is that version's
+    /// usual one, so choosing the same is no change.
+    fn used_by(&self, settings: &EnhanceSettings, version: FineDetailVersion) -> PresetUse {
+        let levelled = |s: &EnhanceSettings| EnhanceSettings { creativity: Some(s.creativity_for(version)), ..*s };
+        PresetUse { name: self.name.clone(), changed: levelled(settings) != levelled(&self.settings) }
+    }
+}
+
+/// The preset an image was given, as reports describe it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresetUse {
+    /// Its name.
+    pub name: String,
+    /// Whether a setting was changed since.
+    pub changed: bool,
+}
+
 /// One image in the queue.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImageEntry {
@@ -29,6 +56,8 @@ pub struct ImageEntry {
     pub result: Option<ResultInfo>,
     /// The settings it is enhanced with.
     pub settings: EnhanceSettings,
+    /// The preset those came from, if any.
+    pub preset: Option<ChosenPreset>,
     /// The part of it that is enhanced, in the pixels of the picture as it is turned (`orientation`); the whole
     /// image when `None`. Its own, never shared with other images.
     pub crop: Option<Region>,
@@ -54,8 +83,8 @@ impl ImageEntry {
         self.path.file_name().map_or_else(|| self.id.to_string(), |n| n.to_string_lossy().into_owned())
     }
 
-    /// What reports about this image say.
-    pub fn summary(&self) -> ImageSummary {
+    /// What reports about this image say, with `version` the one Fine detail runs.
+    pub fn summary(&self, version: FineDetailVersion) -> ImageSummary {
         ImageSummary {
             id: self.id,
             name: self.file_name(),
@@ -68,6 +97,7 @@ impl ImageEntry {
             has_alpha: self.has_alpha,
             result: self.result.clone(),
             settings: self.settings,
+            preset: self.preset.as_ref().map(|p| p.used_by(&self.settings, version)),
             crop: self.crop,
             orientation: self.orientation,
             straighten: self.straighten,
@@ -101,6 +131,9 @@ pub struct ImageSummary {
     /// The settings it is enhanced with.
     #[serde(default)]
     pub settings: EnhanceSettings,
+    /// The preset those came from, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<PresetUse>,
     /// The part of it that is enhanced; the whole image when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crop: Option<Region>,
@@ -215,6 +248,8 @@ pub struct State {
     pub selection: Vec<ImageId>,
     /// The settings an image opened next starts with: the last ones chosen.
     pub settings: EnhanceSettings,
+    /// The preset those came from, if any.
+    pub preset: Option<ChosenPreset>,
     /// How the viewport compares the source with the result.
     pub comparison: ComparisonMode,
     /// Which model "Photo" runs, for every image: chosen in Preferences (`models.set_photo_version`).
@@ -248,6 +283,16 @@ impl State {
     /// the ones the next image opened starts with.
     pub fn current(&self) -> EnhanceSettings {
         self.selected_image().map_or(self.settings, |i| i.settings)
+    }
+
+    /// The preset [`State::current`]'s settings came from, if any.
+    pub(crate) fn current_preset(&self) -> Option<&ChosenPreset> {
+        self.selected_image().map_or(self.preset.as_ref(), |i| i.preset.as_ref())
+    }
+
+    /// The preset the panel shows as chosen, and whether a setting was changed since.
+    pub fn preset_in_use(&self) -> Option<PresetUse> {
+        self.current_preset().map(|p| p.used_by(&self.current(), self.fine_detail_version))
     }
 
     /// The job with this id.

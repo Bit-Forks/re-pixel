@@ -28,7 +28,7 @@ fn main() -> ExitCode {
             None
         }
     };
-    let services = repixel_engine::Services::standard(inference);
+    let services = repixel_engine::Services::standard(inference).with_presets(repixel_engine::Presets::standard());
     match repixel_ui_egui::run(services, open) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

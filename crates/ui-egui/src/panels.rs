@@ -111,7 +111,7 @@ fn model_use(model: UpscaleModel) -> &'static str {
 }
 
 /// The ⓘ button at the end of a section's header: its tooltip explains the section, so the panel itself stays short.
-fn about(ui: &mut Ui, tr: &crate::tr::Tr, section: &str, text: &str) {
+pub(crate) fn about(ui: &mut Ui, tr: &crate::tr::Tr, section: &str, text: &str) {
     let _ = IconButton::new(IconId::new("info")).label(format!("{} {}", tr.t("About"), tr.t(section))).tooltip(text.to_owned()).show(ui);
 }
 
@@ -1073,6 +1073,8 @@ pub(crate) struct Drafts {
     straighten: f64,
     straighten_typed: Option<f64>,
     straighten_of: Option<Straighten>,
+    /// The Presets section's menu and name.
+    pub(crate) presets: crate::presets::Shown,
 }
 
 impl Drafts {
@@ -1163,7 +1165,7 @@ fn download_failure(ui: &mut Ui, tr: &crate::tr::Tr, job: Option<&JobEntry>) {
 }
 
 /// A download's progress bar and how far it has got: "Downloading GFPGAN v1.4 · 120 MB / 349 MB".
-fn download_progress(ui: &mut Ui, tr: &crate::tr::Tr, job: &JobEntry) {
+pub(crate) fn download_progress(ui: &mut Ui, tr: &crate::tr::Tr, job: &JobEntry) {
     let _ = match job.state.fraction() {
         Some(f) => Progress::new(f).show(ui),
         None => Progress::indeterminate().show(ui),
@@ -1748,6 +1750,8 @@ fn settings(ui: &mut Ui, app: &mut RePixelApp) {
         SourceDetail::Shrink { factor } => factor,
     };
     let source = selected.as_ref().map_or_else(|| tr.t("No image selected"), |i| format!("{} px \u{b7} {:.1} MP", i.dimensions, i.dimensions.megapixels()));
+    let presets = crate::presets::View::of(app);
+    let mut preset_edits = crate::presets::Edits::default();
     let mut edits = PanelEdits::default();
     let mut actions: Vec<EnhanceCommands> = Vec::new();
     let mut drafts = std::mem::take(&mut app.drafts);
@@ -1856,6 +1860,8 @@ fn settings(ui: &mut Ui, app: &mut RePixelApp) {
             Field::new(tr.t("Output")).show(ui, |ui, _| {
                 let _ = Text::new(output.clone()).role(TypeRole::BodyStrong).show(ui);
             });
+
+            preset_edits = crate::presets::section(ui, &tr, &presets, &mut drafts.presets, busy);
 
             // What each model is for, in the section's ⓘ and in each choice's tooltip.
             let model_help = models.iter().map(|row| format!("{}: {}", tr.t(row.model.label()), tr.t(model_use(row.runs)))).collect::<Vec<_>>().join("\n");
@@ -2199,6 +2205,7 @@ fn settings(ui: &mut Ui, app: &mut RePixelApp) {
     app.drafts = drafts;
     edits.commands.extend(actions);
     apply_edits(app, edits, target);
+    crate::presets::apply_edits(app, preset_edits);
 }
 
 /// The switch that asks for nothing but removing dust and colorizing, whichever of the two are on. Returns its new state

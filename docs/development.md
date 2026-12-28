@@ -48,7 +48,7 @@ The first build compiles the Craft framework and takes several minutes; later bu
 
 ## Settings
 
-Settings live in `config.toml` (craft-settings), next to `windows.toml` (window placement):
+Settings live in `config.toml` (craft-settings), next to `windows.toml` (window placement) and `presets/` (saved presets):
 `~/Library/Application Support/repixel/` on macOS, `%APPDATA%\repixel\` on Windows, `~/.config/repixel/` on Linux.
 `REPIXEL_CONFIG_DIR=/some/folder` uses another folder; set and empty (`REPIXEL_CONFIG_DIR=`) keeps settings in
 memory only, which is what to use for experiments and automated runs.

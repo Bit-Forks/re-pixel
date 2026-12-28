@@ -5,7 +5,7 @@ Craft's naming standard requires a trademark check (USPTO, EUIPO/TMview, WIPO) b
 | Name | Use | Check | Result |
 |---|---|---|---|
 | RePixel | Product name | **not done** | Must be checked before any public release or distribution. |
-| Standard / Natural / Fast / Illustration | Preset names | generic words | — |
+| Presets; Custom; Save as Preset…; Save Changes…; Undo Changes; Rename Preset…; Delete Preset… | Settings saved under a name of the person's own, and the actions on them (2026-12-28) | generic words | — |
 | Split, Side by Side, Original, Enhanced | View modes | generic words | — |
 | General, Photo, Web photo, Art, Text | Model names in the panel | generic words | — |
 | Fine detail; its tool "Upscale with fine detail" | The generative high-detail model's name in the panel (chosen by the owner on 2026-12-06) | generic words; the trademark check before release still applies | — |

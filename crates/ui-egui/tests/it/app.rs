@@ -23,7 +23,7 @@ fn real_png(dir: &Path, w: u32, h: u32) -> PathBuf {
     write_export(&pixels, &spec, &dir.join("photo.png"), dir).unwrap().path
 }
 
-type Shared = Rc<RefCell<Option<RePixelApp>>>;
+pub(crate) type Shared = Rc<RefCell<Option<RePixelApp>>>;
 
 /// A fixture showing the app, with the host (dialogs service, job threads) installed on the fixture's context.
 fn window() -> (Fixture, Shared) {
@@ -36,7 +36,7 @@ fn window_with(settings: Option<SettingsStore<Prefs>>) -> (Fixture, Shared) {
 }
 
 /// As [`window`], over these engine services.
-fn window_over(services: Services, settings: Option<SettingsStore<Prefs>>) -> (Fixture, Shared) {
+pub(crate) fn window_over(services: Services, settings: Option<SettingsStore<Prefs>>) -> (Fixture, Shared) {
     let app: Shared = Rc::new(RefCell::new(None));
     let shown = app.clone();
     let mut fixture = Fixture::new(move |ui| {
@@ -55,12 +55,12 @@ fn window_over(services: Services, settings: Option<SettingsStore<Prefs>>) -> (F
     (fixture, app)
 }
 
-fn texts(fixture: &Fixture) -> Vec<String> {
+pub(crate) fn texts(fixture: &Fixture) -> Vec<String> {
     fixture.texts().iter().map(|t| t.text.clone()).collect()
 }
 
 /// Settles until `done` holds for the painted texts, giving the decode threads time between frames.
-fn settle_until(fixture: &mut Fixture, done: impl Fn(&[String]) -> bool) -> Vec<String> {
+pub(crate) fn settle_until(fixture: &mut Fixture, done: impl Fn(&[String]) -> bool) -> Vec<String> {
     for _ in 0..300 {
         fixture.settle();
         let now = texts(fixture);
@@ -88,7 +88,7 @@ fn open_section(fixture: &mut Fixture, title: &str) {
 
 /// Opens a small picture and waits for it to show: the side panel shows only while an image is open. The picture
 /// lives in the returned folder.
-fn open_an_image(fixture: &mut Fixture, app: &Shared) -> tempfile::TempDir {
+pub(crate) fn open_an_image(fixture: &mut Fixture, app: &Shared) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let path = real_png(dir.path(), 40, 30);
     dispatch(app, Command::FileOpen { paths: vec![path] });
@@ -96,7 +96,7 @@ fn open_an_image(fixture: &mut Fixture, app: &Shared) -> tempfile::TempDir {
     dir
 }
 
-fn dispatch(app: &Shared, command: Command) {
+pub(crate) fn dispatch(app: &Shared, command: Command) {
     if let Some(app) = app.borrow_mut().as_mut() {
         app.dispatch(command);
     }

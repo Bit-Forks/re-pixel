@@ -25,6 +25,8 @@ mod log_file;
 mod menus;
 mod panels;
 mod preferences;
+mod preset_field;
+mod presets;
 pub mod settings;
 mod shape_cards;
 mod start;

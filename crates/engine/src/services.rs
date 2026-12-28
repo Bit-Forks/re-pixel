@@ -1,6 +1,7 @@
 //! Services the engine uses from lower layers, as traits. The image I/O layer implements [`ImageProbe`] over
 //! the shared Craft codecs; tests implement it with fixtures.
 
+use crate::presets::Presets;
 use repixel_core::{Dimensions, UpscaleModel};
 use repixel_enhancement::{FaceRestorer, TileRunner};
 use std::collections::BTreeMap;
@@ -83,6 +84,8 @@ pub struct Services {
     pub dust: Option<Arc<dyn TileRunner>>,
     /// What draws a black and white picture in colour, when it is to be colorized.
     pub colorize: Option<Arc<dyn TileRunner>>,
+    /// The saved presets: kept until the session ends unless [`Services::with_presets`] gives a folder.
+    pub presets: Presets,
 }
 
 impl Services {
@@ -141,6 +144,12 @@ impl Services {
     /// With `restorer` for faces.
     pub fn with_faces(mut self, restorer: Arc<dyn FaceRestorer>) -> Self {
         self.faces = Some(restorer);
+        self
+    }
+
+    /// With the presets `presets` keeps ([`Presets::standard`] in the app and the command line).
+    pub fn with_presets(mut self, presets: Presets) -> Self {
+        self.presets = presets;
         self
     }
 

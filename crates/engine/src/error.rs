@@ -40,6 +40,21 @@ pub enum EngineError {
     /// A model could not be installed.
     #[error("{0}")]
     Install(String),
+    /// No preset has this name.
+    #[error("there is no preset called \"{0}\"")]
+    UnknownPreset(String),
+    /// Another preset has this name (capitals do not matter), and replacing it was not asked for.
+    #[error("there is already a preset called \"{0}\"")]
+    PresetExists(String),
+    /// The name cannot be a file's name on every system.
+    #[error("a preset's name needs 1 to 100 characters, none of them < > : \" / \\ | ? *, and no dot at its start or end")]
+    PresetName,
+    /// The preset is there, but it is damaged or asks for what this version does not have. Nothing of it was applied.
+    #[error("the preset \"{name}\" cannot be used: {reason}")]
+    PresetRefused { name: String, reason: String },
+    /// The presets folder could not be written.
+    #[error("the presets could not be changed: {0}")]
+    PresetFile(String),
     /// A command that was not valid JSON for any registered command.
     #[error("not a RePixel command: {0}")]
     Parse(String),

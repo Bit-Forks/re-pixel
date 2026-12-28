@@ -11,6 +11,8 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+# Preset files and the folder they are in (craft-settings).
+craft = { workspace = true, features = ["settings"] }
 repixel-core = { workspace = true }
 repixel-enhancement = { workspace = true }
 repixel-image-io = { workspace = true }

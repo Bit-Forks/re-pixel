@@ -1,12 +1,12 @@
 //! The command set: one typed [`Command`] per operation, and the registry [`COMMANDS`] that describes each for
 //! menus, `repixel-cli commands` and automation.
 //!
-//! Only implemented commands are registered. The batch, preset and preview commands of the roadmap are added with
-//! the code that runs them, never before.
+//! Only implemented commands are registered. The preview commands of the roadmap are added with the code that runs them,
+//! never before.
 
 use repixel_core::{
-    Colorize, ComparisonMode, CropRatio, Dimensions, DustRemoval, ExportSpec, FaceRestore, FineDetailVersion, ImageId, JobId, Orientation, PhotoVersion,
-    Region, ScaleRequest, SourceDetail, Straighten, UpscaleModel,
+    Colorize, ComparisonMode, CropRatio, Dimensions, DustRemoval, EnhanceSettings, ExportSpec, FaceRestore, FineDetailVersion, ImageId, JobId, Orientation,
+    PhotoVersion, Region, ScaleRequest, SourceDetail, Straighten, UpscaleModel,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -240,6 +240,29 @@ pub enum Command {
     /// Leaves the choice of graphics card to RePixel again (Automatic).
     #[serde(rename = "models.reset_card")]
     ModelsResetCard,
+    /// Lists the saved presets with their settings, and why those that cannot be used cannot.
+    #[serde(rename = "presets.list")]
+    PresetsList,
+    /// Saves the selected image's settings (with none selected, the ones the next image opened starts with) as `name`. A
+    /// preset that has the name is replaced only with `replace`. Crop, turns, straightening, export choices and the
+    /// versions of Photo and Fine detail are not part of a preset.
+    #[serde(rename = "presets.save")]
+    PresetsSave {
+        name: String,
+        #[serde(default)]
+        replace: bool,
+    },
+    /// Gives every selected image all the settings of the preset called `name`, and the next image opened starts with them.
+    /// A preset with a model or a value this version does not know is refused whole. One whose model is not installed is
+    /// applied, and the report says which model to download.
+    #[serde(rename = "presets.apply")]
+    PresetsApply { name: String },
+    /// Gives the preset called `name` the name `to`, which no other preset may have.
+    #[serde(rename = "presets.rename")]
+    PresetsRename { name: String, to: String },
+    /// Deletes the preset called `name`. Images keep the settings they got from it.
+    #[serde(rename = "presets.delete")]
+    PresetsDelete { name: String },
     /// Sets the viewport's comparison mode.
     #[serde(rename = "view.set_comparison")]
     ViewSetComparison { mode: ComparisonMode },
@@ -667,6 +690,41 @@ pub const COMMANDS: &[CommandInfo] = &[
         needs_selection: false,
     },
     CommandInfo {
+        id: "presets.list",
+        summary: "List the saved presets with their settings, and why those that cannot be used cannot",
+        kind: CommandKind::Query,
+        args: None,
+        needs_selection: false,
+    },
+    CommandInfo {
+        id: "presets.save",
+        summary: "Save the selected image's settings (or the ones the next image starts with) as a preset; one with the same name is replaced only with replace",
+        kind: CommandKind::Change,
+        args: Some(r#"{"name": "<name>", "replace": false}"#),
+        needs_selection: false,
+    },
+    CommandInfo {
+        id: "presets.apply",
+        summary: "Give every selected image, and the next one opened, all the settings of a preset; reports the models it needs that are not installed",
+        kind: CommandKind::Change,
+        args: Some(r#"{"name": "<name>"}"#),
+        needs_selection: false,
+    },
+    CommandInfo {
+        id: "presets.rename",
+        summary: "Rename a preset; a name another preset has is refused",
+        kind: CommandKind::Change,
+        args: Some(r#"{"name": "<name>", "to": "<new name>"}"#),
+        needs_selection: false,
+    },
+    CommandInfo {
+        id: "presets.delete",
+        summary: "Delete a preset; images keep the settings they got from it",
+        kind: CommandKind::Change,
+        args: Some(r#"{"name": "<name>"}"#),
+        needs_selection: false,
+    },
+    CommandInfo {
         id: "view.set_comparison",
         summary: "Set how the viewport compares the original with the result",
         kind: CommandKind::Change,
@@ -723,6 +781,11 @@ impl Command {
             Command::ModelsCard => "models.card",
             Command::ModelsSetCard { .. } => "models.set_card",
             Command::ModelsResetCard => "models.reset_card",
+            Command::PresetsList => "presets.list",
+            Command::PresetsSave { .. } => "presets.save",
+            Command::PresetsApply { .. } => "presets.apply",
+            Command::PresetsRename { .. } => "presets.rename",
+            Command::PresetsDelete { .. } => "presets.delete",
             Command::ViewSetComparison { .. } => "view.set_comparison",
             Command::EnhanceSetCreativity { .. } => "enhance.set_creativity",
             Command::EnhanceEstimate => "enhance.estimate",
@@ -846,6 +909,50 @@ pub enum Outcome {
         /// Whether the chosen card is not in this computer now, so the automatic choice is used.
         missing: bool,
     },
+    /// The saved presets, in alphabetical order.
+    Presets {
+        presets: Vec<PresetEntry>,
+        /// Whether they outlast this session (not when `REPIXEL_CONFIG_DIR` is set to nothing).
+        kept: bool,
+    },
+    /// A preset was saved.
+    PresetSaved {
+        name: String,
+        settings: EnhanceSettings,
+        /// Whether it took the place of one with this name.
+        replaced: bool,
+        /// Whether it outlasts this session.
+        kept: bool,
+    },
+    /// A preset was applied.
+    PresetApplied {
+        name: String,
+        settings: EnhanceSettings,
+        /// The models it needs that cannot run now; empty when it can run as it is.
+        needs: Vec<PresetNeed>,
+    },
+}
+
+/// One saved preset.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PresetEntry {
+    /// Its name.
+    pub name: String,
+    /// What it holds; absent when it cannot be used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings: Option<EnhanceSettings>,
+    /// Why it cannot be used, when it cannot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+/// A model a preset needs that cannot run now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PresetNeed {
+    /// What to download (`models.download`).
+    pub model: DownloadModel,
+    /// Why it cannot run.
+    pub reason: String,
 }
 
 /// What removing dust and scratches would take.
@@ -1073,6 +1180,11 @@ mod tests {
             Command::ModelsCard,
             Command::ModelsSetCard { card: "RTX 3070".to_owned() },
             Command::ModelsResetCard,
+            Command::PresetsList,
+            Command::PresetsSave { name: "Old scans".into(), replace: true },
+            Command::PresetsApply { name: "Old scans".into() },
+            Command::PresetsRename { name: "Old scans".into(), to: "Scans".into() },
+            Command::PresetsDelete { name: "Scans".into() },
             Command::ViewSetComparison { mode: ComparisonMode::Split },
         ]
     }
