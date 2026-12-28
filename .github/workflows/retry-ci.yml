@@ -1,0 +1,79 @@
+name: Retry CI
+
+# GitHub often has no Mac free. A job that gets no machine for 15 minutes is cancelled, and CI is red although nothing
+# was tested. Once an hour this starts such jobs again. It leaves a run alone when any of its jobs really failed or was
+# stopped by a person, when a newer run of the same branch exists, when its pull request is closed, a day after it
+# started, and after MAX_TRIES tries.
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Only say what would be started again
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: retry-ci
+
+jobs:
+  retry:
+    name: Start jobs that got no machine again
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write # to start the jobs again
+      checks: read # GitHub's reason for cancelling a job
+      pull-requests: read # which pull requests are open
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      DRY_RUN: ${{ inputs.dry-run }}
+      MAX_TRIES: 8
+    steps:
+      - name: Retry
+        run: |
+          set -euo pipefail
+
+          # Whether GitHub cancelled this job because no machine took it.
+          no_machine() {
+            [ "$(gh api "repos/$GH_REPO/check-runs/$1/annotations" \
+              --jq 'any(.[]; .message | contains("not acquired by Runner"))')" = true ]
+          }
+
+          since=$(jq -rn 'now - 86400 | todate')
+          open=$(gh api --paginate "repos/$GH_REPO/pulls?state=open&per_page=100" --jq '.[].head.sha')
+          runs=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?per_page=100&created=%3E%3D$since" --jq '
+            .workflow_runs | group_by([.event, .head_repository.full_name, .head_branch]) | map(max_by(.created_at)) | .[]
+            | select(.status == "completed" and (.conclusion == "failure" or .conclusion == "cancelled"))
+            | [.id, .run_attempt, .event, .head_sha, .head_branch] | @tsv')
+
+          while IFS=$'\t' read -r id try event sha branch; do
+            [ -n "$id" ] || continue
+            run="Run $id of $branch, try $try"
+            if [ "$event" = pull_request ] && ! grep -qxF "$sha" <<< "$open"; then
+              echo "$run: its pull request is closed or has newer commits."
+              continue
+            fi
+            jobs=$(gh api "repos/$GH_REPO/actions/runs/$id/jobs?per_page=100" \
+              --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .id')
+            waiting=true
+            [ -n "$jobs" ] || waiting=false
+            for job in $jobs; do
+              no_machine "$job" || waiting=false
+            done
+            if [ "$waiting" = false ]; then
+              echo "$run: not only a missing machine, so it stays as it is."
+            elif [ "$try" -ge "$MAX_TRIES" ]; then
+              echo "$run: got no machine, and has no tries left."
+            elif [ "$DRY_RUN" = true ]; then
+              echo "$run: got no machine. It would be started again."
+            else
+              gh api --method POST --silent "repos/$GH_REPO/actions/runs/$id/rerun-failed-jobs"
+              echo "$run: got no machine. Started again."
+            fi
+          done <<< "$runs"
