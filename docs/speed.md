@@ -33,13 +33,17 @@ Newest first. **Before** is RePixel without the change, **after** is with it.
 
 | Change | Released in | Model | Computer | Before | After | Difference |
 |---|---|---|---|---|---|---|
-| Shorter pieces of work, for Windows ([PR 56](https://github.com/juansebsol/re-pixel/pull/56)) | not yet | Fine detail | M5 Pro | 11.9 s | 12.3 s | **0.4 s slower** (3%) |
+| No leftovers of the pieces on a Mac ([note](progress/2026-12-28-mac-slowdown.md)) | not yet | Remove dust and scratches | M5 Pro | 17.9 s | 17.0 s | **0.9 s faster** (5%), as in 0.6.0 |
+| | | Colorize | M5 Pro | 17.8 s | 16.8 s | **1.0 s faster** (5%), as in 0.6.0 |
+| Shorter pieces of work, for Windows ([PR 56](https://github.com/juansebsol/re-pixel/pull/56)) | not yet | Fine detail | M5 Pro | 12.7 s | 12.7 s | none |
 | | | Remove dust and scratches | M5 Pro | 16.8 s | 17.9 s | **1.1 s slower** (7%) |
 | | | Colorize | M5 Pro | 16.9 s | 17.8 s | **0.9 s slower** (5%) |
 | | | Fine detail | RTX 3070 | 45 s | not measured yet | |
 | Fits cards with 4 GB ([PR 24](https://github.com/juansebsol/re-pixel/pull/24)) | 0.4.0 | Fine detail | RTX 3070 | 45–46 s | 45 s | none; the first tile 40 s faster |
 
-PR 56 was not meant to change anything on a Mac. Why it does is not known yet.
+PR 56 was not meant to change anything on a Mac, but two leftovers of the pieces ran there too: slices of everything, and a
+norm worked out twice. The change above it takes them away. Fine detail was first listed here as 0.4 s slower; timed again,
+old and new taking turns, it is not.
 
 The models without a line are as fast on the M5 Pro in `main` (`3a6a815`) as in 0.6.0: General, Art, Photo and its faster
 version, Web photo, Text, Faces and Compression repair.
@@ -58,7 +62,9 @@ version, Web photo, Text, Faces and Compression repair.
 4. At a release, fill in **Released in**, and bring **Current speed** up to date.
 
 The computer must be on mains power (on battery a tile took a quarter longer), with nothing else using the graphics card.
-The same build can differ by about 0.3 s from run to run; when before and after are closer than that, run each again.
+The same build can differ by about 0.3 s from run to run, because Burn chooses its kernels anew at every start, and a
+computer that has worked for some minutes gets slower. When before and after are closer than 1 s, run them in turn, then
+again in the opposite order.
 
 The command enlarges the same part of one sample picture every time, set in `xtask/src/speed.rs`. A Mac and a PC run
 different code, so a change can slow down one and not the other.

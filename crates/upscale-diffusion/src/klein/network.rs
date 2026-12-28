@@ -29,7 +29,6 @@ use burn::tensor::module::attention;
 use burn::tensor::ops::AttentionModuleOptions;
 use burn::tensor::quantization::{QuantScheme, QuantValue, ScaleDtype};
 use burn::tensor::{DType, FloatDType, TensorData};
-use std::ops::Range;
 
 /// Tokens the layers take at once where they go in pieces. A token is more work here than in Fine detail's network.
 const TOKENS_AT_ONCE: usize = 512;
@@ -450,15 +449,12 @@ impl Network {
     /// what comes before and after it goes by [`by_tokens`], here and in a single block.
     fn double(&self, [image, text]: &[Stream<Tensor<2>, Tensor<1>>; 2], x: Tensor<2>, y: Tensor<2>, step: &CardStep) -> Result<[Tensor<2>; 2], Fault> {
         let ([pictures, width], [words, _]) = (x.dims(), y.dims());
-        let read = |s: &Stream<Tensor<2>, Tensor<1>>, x: &Tensor<2>, [shift, scale, ..]: &[Tensor<2>; 6]| -> Result<[Tensor<3>; 3], Fault> {
-            let [joint] = by_tokens(&self.device, x.dims()[0], self.at_once, |tokens| {
-                [Self::modulate(x.clone().slice([tokens, 0..width]), shift, scale).matmul(s.query_key_value.clone())]
-            })?;
+        let read = |s: &Stream<Tensor<2>, Tensor<1>>, x: Tensor<2>, [shift, scale, ..]: &[Tensor<2>; 6]| -> Result<[Tensor<3>; 3], Fault> {
+            let [joint] = by_tokens(&self.device, self.at_once, [x], |[x]| [Self::modulate(x, shift, scale).matmul(s.query_key_value.clone())])?;
             Ok(self.split(joint, &s.query_norm, &s.key_norm))
         };
         let write = |s: &Stream<Tensor<2>, Tensor<1>>, x: Tensor<2>, a: Tensor<2>, [_, _, gate, shift, scale, last]: &[Tensor<2>; 6]| {
-            by_tokens(&self.device, x.dims()[0], self.at_once, |tokens| {
-                let (x, a) = (x.clone().slice([tokens.clone(), 0..width]), a.clone().slice([tokens, 0..width]));
+            by_tokens(&self.device, self.at_once, [x, a], |[x, a]| {
                 let x = x + a.matmul(s.out.clone()) * gate.clone();
                 let hidden = self.gated(Self::modulate(x.clone(), shift, scale).matmul(s.widen.clone()));
                 [x + hidden.matmul(s.narrow.clone()) * last.clone()]
@@ -466,8 +462,8 @@ impl Network {
         };
         let [for_image, for_text] = &step.double;
         // The instruction's tokens come first.
-        let [q, k, v] = read(text, &y, for_text)?;
-        let [qi, ki, vi] = read(image, &x, for_image)?;
+        let [q, k, v] = read(text, y.clone(), for_text)?;
+        let [qi, ki, vi] = read(image, x.clone(), for_image)?;
         let a = self.attend([Tensor::cat(vec![q, qi], 1), Tensor::cat(vec![k, ki], 1), Tensor::cat(vec![v, vi], 1)]);
         self.wait_in_pieces()?;
         let (at, ai) = (a.clone().slice([0..words, 0..width]), a.slice([words..words + pictures, 0..width]));
@@ -484,15 +480,15 @@ impl Network {
             Block::Single { query_key_value, widen, query_norm, key_norm, narrow } => {
                 let [shift, scale, gate] = &step.single;
                 let x = state.joined.unwrap_or_else(|| Tensor::cat(vec![state.words.clone(), state.pictures.clone()], 0));
-                let [count, width] = x.dims();
-                let part = |x: &Tensor<2>, tokens: Range<usize>| x.clone().slice([tokens, 0..width]);
-                let [joint] =
-                    by_tokens(&self.device, count, self.at_once, |tokens| [Self::modulate(part(&x, tokens), shift, scale).matmul(query_key_value.clone())])?;
+                // The attention and the layers beside it read the same norm: shared where every token goes at once, worked
+                // out again for each piece otherwise.
+                let shared = self.at_once.is_none().then(|| Self::modulate(x.clone(), shift, scale));
+                let norm = |x: Tensor<2>| shared.clone().unwrap_or_else(|| Self::modulate(x, shift, scale));
+                let [joint] = by_tokens(&self.device, self.at_once, [x.clone()], |[x]| [norm(x).matmul(query_key_value.clone())])?;
                 let a = self.attend(self.split(joint, query_norm, key_norm));
                 self.wait_in_pieces()?;
-                let [x] = by_tokens(&self.device, count, self.at_once, |tokens| {
-                    let (x, a) = (part(&x, tokens.clone()), part(&a, tokens));
-                    let hidden = self.gated(Self::modulate(x.clone(), shift, scale).matmul(widen.clone()));
+                let [x] = by_tokens(&self.device, self.at_once, [x, a], |[x, a]| {
+                    let hidden = self.gated(norm(x.clone()).matmul(widen.clone()));
                     [x + Tensor::cat(vec![a, hidden], 1).matmul(narrow.clone()) * gate.clone()]
                 })?;
                 Ok(State { pictures: state.pictures, words: state.words, joined: Some(x) })

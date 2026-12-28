@@ -9,27 +9,31 @@
 use crate::Fault;
 use crate::runner::sync;
 use burn::prelude::*;
-use std::ops::Range;
 
 /// Tokens Fine detail's layers take at once where they go in pieces. Half as many made a tile about 10% slower on an
 /// M5 Pro, this many did not.
 pub(crate) const TOKENS_AT_ONCE: usize = 1024;
 
-/// What `layers` makes of `tokens` tokens, `[tokens, _]` each: all of them at once (`at_once` is `None`), or
+/// What `layers` makes of `inputs`, a row of each being one token: of all rows at once (`at_once` is `None`), or of
 /// `at_once` at a time, the card finishing each piece before the next is handed to it.
-pub(crate) fn by_tokens<const N: usize>(
+///
+/// All at once, `layers` gets the inputs themselves and not a slice of everything: Burn joins neighbouring calculations
+/// into one but cannot join a slice, so each one breaks up the work around it.
+pub(crate) fn by_tokens<const I: usize, const N: usize>(
     device: &Device,
-    tokens: usize,
     at_once: Option<usize>,
-    layers: impl Fn(Range<usize>) -> [Tensor<2>; N],
+    inputs: [Tensor<2>; I],
+    layers: impl Fn([Tensor<2>; I]) -> [Tensor<2>; N],
 ) -> Result<[Tensor<2>; N], Fault> {
+    let tokens = inputs.first().map_or(0, |x| x.dims()[0]);
     let at_once = at_once.unwrap_or(tokens).max(1);
     if at_once >= tokens {
-        return Ok(layers(0..tokens));
+        return Ok(layers(inputs));
     }
     let mut made: [Vec<Tensor<2>>; N] = std::array::from_fn(|_| Vec::with_capacity(tokens.div_ceil(at_once)));
     for first in (0..tokens).step_by(at_once) {
-        let pieces = layers(first..(first + at_once).min(tokens));
+        let last = (first + at_once).min(tokens);
+        let pieces = layers(inputs.each_ref().map(|x| x.clone().slice([first..last, 0..x.dims()[1]])));
         made.iter_mut().zip(pieces).for_each(|(made, piece)| made.push(piece));
         sync(device, "a block")?;
     }
