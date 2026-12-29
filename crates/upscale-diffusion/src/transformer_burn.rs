@@ -591,13 +591,11 @@ impl BurnTransformer {
         let (w, t, d) = (self.width, self.tokens(), self.head);
         let m = b.modulation.clone().slice([row..row + 1, 0..6 * w]);
         let part = |j: usize| m.clone().slice([0..1, j * w..(j + 1) * w]);
-        let [q, k, v] =
-            by_tokens(&self.device, t, self.at_once, |tokens| b.projections.forward(self.modulate(x.clone().slice([tokens, 0..w]), part(0), part(1))))?;
+        let [q, k, v] = by_tokens(&self.device, self.at_once, [x.clone()], |[x]| b.projections.forward(self.modulate(x, part(0), part(1))))?;
         let (q, k, v) = (self.heads(q, Some(&b.query_norm)), self.heads(k, Some(&b.key_norm)), self.heads(v, None));
         let h = q.dims()[1];
         let a = self.attention(q, k, v).reshape([h, t, d]).swap_dims(0, 1).reshape([t, h * d]);
-        let [x] = by_tokens(&self.device, t, self.at_once, |tokens| {
-            let (x, a) = (x.clone().slice([tokens.clone(), 0..w]), a.clone().slice([tokens, 0..h * d]));
+        let [x] = by_tokens(&self.device, self.at_once, [x, a], |[x, a]| {
             let x = self.residual(x, b.out.forward(a), part(2));
             let x = (x.cast(FloatDType::F32) + b.bias.clone().slice([row..row + 1, 0..w])).cast(self.carried);
             let n = self.modulate(x.clone(), part(3), part(4));
@@ -643,8 +641,7 @@ impl BurnTransformer {
                 return Err(Fault::Cancelled);
             }
             if let Some(bridge) = self.bridge.as_ref().filter(|_| i == BRIDGE_BLOCK) {
-                [x] = by_tokens(&self.device, g * g, self.at_once, |tokens| {
-                    let x = x.clone().slice([tokens, 0..self.width]);
+                [x] = by_tokens(&self.device, self.at_once, [x], |[x]| {
                     [x.clone().cast(FloatDType::F32) + bridge.layer.forward(x.cast(self.activations)).cast(FloatDType::F32) + bridge.bias.clone()]
                 })?;
             }
