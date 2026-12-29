@@ -211,15 +211,16 @@ mod tests {
 
     #[test]
     fn a_linux_cards_memory_is_that_of_its_own_place_on_the_bus() {
+        // Without the colons of a real address, which no folder's name can hold on Windows.
         let devices = tempfile::tempdir().unwrap();
-        for (address, figure) in [("0000:03:00.0", "17163091968\n"), ("0000:0a:00.0", "8573157376\n"), ("0000:0b:00.0", "0\n")] {
+        for (address, figure) in [("03.0", "17163091968\n"), ("0a.0", "8573157376\n"), ("0b.0", "0\n")] {
             std::fs::create_dir(devices.path().join(address)).unwrap();
             std::fs::write(devices.path().join(address).join("mem_info_vram_total"), figure).unwrap();
         }
         let at = |address: &str| sysfs_memory(devices.path(), address);
-        assert_eq!(at("0000:03:00.0"), Some(17_163_091_968));
-        assert_eq!(at("0000:0a:00.0"), Some(8_573_157_376), "another card, maybe of the same make");
-        assert_eq!((at("0000:0b:00.0"), at("0000:0c:00.0")), (None, None), "a zero, and a card whose driver publishes nothing");
+        assert_eq!(at("03.0"), Some(17_163_091_968));
+        assert_eq!(at("0a.0"), Some(8_573_157_376), "another card, maybe of the same make");
+        assert_eq!((at("0b.0"), at("0c.0")), (None, None), "a zero, and a card whose driver publishes nothing");
         assert_eq!(nvidia_smi_memory("24576\n"), Some(24 << 30));
         for not_one_cards in ["", "[N/A]\n", "0\n", "24576\n12288\n", "No devices were found\n"] {
             assert_eq!(nvidia_smi_memory(not_one_cards), None, "{not_one_cards:?}");
