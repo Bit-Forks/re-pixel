@@ -1,13 +1,15 @@
 //! RePixel's image import and export (L1), over the shared Craft codecs.
 //!
 //! This crate implements no file format. It orchestrates `craft-image-codecs` (detection, header probes,
-//! decoding with EXIF orientation applied, encoding), `craft-cms` (embedded ICC profiles to sRGB for display),
-//! `craft-metadata` and `craft-tiff` (a photo's EXIF) and `craft-atomic` (crash-safe writes that never replace an
-//! existing file), and adds what RePixel needs on top: bounded reads, import limits checked before any pixel is allocated, display buffers, thumbnails and
-//! export naming that can never pick the source's own path.
+//! decoding with EXIF orientation applied, encoding), `craft-heif` (HEIC photos), `craft-cms` (embedded ICC
+//! profiles to sRGB for display), `craft-metadata` and `craft-tiff` (a photo's EXIF) and `craft-atomic` (crash-safe
+//! writes that never replace an existing file), and adds what RePixel needs on top: bounded reads, import limits
+//! checked before any pixel is allocated, display buffers, thumbnails and export naming that can never pick the
+//! source's own path.
 //!
-//! Supported for import: PNG, JPEG, WebP and TIFF (first page; further pages are reported). Other formats the
-//! codecs recognise are refused with their name until they are validated here.
+//! Supported for import: PNG, JPEG, WebP, TIFF (first page; further pages are reported) and HEIC (4:2:0 and grey,
+//! 8 to 10 bits, not HDR). Other formats the codecs recognise are refused with their name until they are validated
+//! here.
 
 #![forbid(unsafe_code)]
 // No panic path in production code: malformed input reports an error (Craft house rules).
@@ -17,6 +19,7 @@ mod color;
 mod dates;
 mod error;
 mod export;
+mod heic;
 mod import;
 mod limits;
 mod photo_info;

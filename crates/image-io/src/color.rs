@@ -1,6 +1,8 @@
 //! Embedded ICC profiles to sRGB, for display buffers, through craft-cms.
 
+use craft::cms::builtin::cicp_rgb;
 use craft::cms::{Builtin, Intent, Profile, Transform};
+use craft::image_codecs::Cicp;
 
 /// What happened to a source's colours on the way to an sRGB display buffer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,11 +34,32 @@ pub(crate) fn to_srgb(icc: Option<&[u8]>, rgba: &mut [u8]) -> ColorHandling {
         },
         n => return ColorHandling::NotApplied(format!("the embedded profile has {n} channels; only RGB and grey profiles are applied")),
     };
+    convert(&profile, rgba)
+}
+
+/// [`to_srgb`] for pixels without a profile whose file names its colours by number (ITU-T H.273).
+///
+/// Phones and converters write the numbers of video (BT.601 and BT.709) for ordinary sRGB pictures, and macOS shows
+/// them as such, so those and a number left unspecified are read as sRGB's.
+pub(crate) fn coded_to_srgb(coded: Cicp, rgba: &mut [u8]) -> ColorHandling {
+    let primaries = if matches!(coded.primaries, 2 | 5 | 6) { 1 } else { coded.primaries };
+    let transfer = if matches!(coded.transfer, 1 | 2 | 6 | 14 | 15) { 13 } else { coded.transfer };
+    match (primaries, transfer) {
+        (1, 13) if (coded.primaries, coded.transfer) == (1, 13) => ColorHandling::AlreadySrgb,
+        (1, 13) => ColorHandling::AssumedSrgb,
+        _ => match cicp_rgb(primaries, transfer, false) {
+            Some(profile) => convert(&profile, rgba),
+            None => ColorHandling::NotApplied("RePixel does not know the colours this file names".to_owned()),
+        },
+    }
+}
+
+fn convert(profile: &Profile, rgba: &mut [u8]) -> ColorHandling {
     let srgb = Builtin::Srgb.profile();
     if profile.same_colors(srgb) {
         return ColorHandling::AlreadySrgb;
     }
-    let transform = match Transform::new(&profile, srgb, Intent::RelativeColorimetric, true) {
+    let transform = match Transform::new(profile, srgb, Intent::RelativeColorimetric, true) {
         Ok(t) => t,
         Err(e) => return ColorHandling::NotApplied(format!("no transform from the embedded profile to sRGB ({e})")),
     };

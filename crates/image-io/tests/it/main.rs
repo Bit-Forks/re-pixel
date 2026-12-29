@@ -1,6 +1,8 @@
 //! Import and export against real files. Every fixture is generated here, through the shared encoder or as
 //! hand-built headers, so no binary fixture is committed.
 
+mod heic;
+
 use craft::cms::Builtin;
 use craft::image_codecs::{ChannelLayout, EncodeOptions, Format, Image, encode};
 use craft::metadata::{Metadata, embedded, read_exif};

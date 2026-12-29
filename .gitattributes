@@ -8,3 +8,5 @@ craft-i18n.rev text eol=lf
 *.webp binary
 *.tif binary
 *.tiff binary
+*.heic binary
+*.heif binary

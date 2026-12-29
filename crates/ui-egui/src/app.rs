@@ -66,7 +66,7 @@ const WINDOW: [f32; 2] = [1440.0, 900.0];
 const WINDOW_MIN: [f32; 2] = [960.0, 600.0];
 
 /// The image types the Open dialog offers: the formats `repixel-image-io` opens.
-const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "tif", "tiff"];
+const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "tif", "tiff", "heic", "heif", "hif"];
 
 /// The weights files Install Model offers: the publisher's checkpoint and its converted form.
 const MODEL_EXTENSIONS: &[&str] = &["pth", "safetensors"];

@@ -23,6 +23,7 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 | [9](#9-save-settings-as-named-presets) | Save settings as named presets | Settings | 2026-12-20 | In progress |
 | [10](#10-an-appimage-for-linux) | An AppImage for Linux | Linux | 2026-12-18, [GitHub #29](https://github.com/juansebsol/re-pixel/issues/29) | New |
 | [11](#11-the-interface-in-other-languages) | The interface in other languages | Interface | 2026-12-27, [GitHub #57](https://github.com/juansebsol/re-pixel/issues/57) | In progress |
+| [12](#12-open-heic-photos) | Open HEIC photos | Import | 2026-12-27, [GitHub #62](https://github.com/juansebsol/re-pixel/issues/62) | In progress |
 
 ## 1. Choose which graphics card runs the models
 
@@ -218,6 +219,18 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 - **Still needed:** a check of the Chinese by someone who reads it, before a release offers it; then other languages, one
   at a time.
 - **Code:** `crates/ui-egui/locales/`, `crates/ui-egui/src/tr.rs` and `messages.rs`.
+- **Status:** In progress, for 0.7.0.
+
+## 12. Open HEIC photos
+
+- **Asked:** 2026-12-27 in [GitHub #62](https://github.com/juansebsol/re-pixel/issues/62), with an offer to add it on the
+  asker's own decoder.
+- **What they want:** iPhone photos (HEIC) to open like PNG, JPEG, WebP and TIFF.
+- **Built:** HEIC and HEIF photos open in the window and in `repixel-cli`, with Craft's own decoder
+  ([what changed](progress/2026-12-29-open-heic-photos.md)). Results are still saved as PNG or JPEG.
+- **Not opened:** 4:2:2 and 4:4:4 photos (some Canon and Sony cameras), HDR photos in HLG or PQ, and AVIF.
+- **Still needed:** a try with photos straight from an iPhone, and on Windows and Linux.
+- **Code:** `crates/image-io/src/heic.rs`.
 - **Status:** In progress, for 0.7.0.
 
 ## Adding a request

@@ -18,6 +18,15 @@ pub enum ImportError {
     /// A format the codecs read but RePixel has not validated yet.
     #[error("{0} files are not supported yet")]
     UnsupportedFormat(String),
+    /// A kind of file RePixel does not open, in a whole sentence.
+    #[error("{0}")]
+    Unsupported(&'static str),
+    /// A HEIC file that uses something the decoder does not read.
+    #[error("this kind of HEIC file cannot be opened yet: {0}")]
+    UnsupportedHeic(String),
+    /// A HEIC file the decoder could not follow.
+    #[error("the HEIC file is damaged, incomplete or stored in an unusual way: {0}")]
+    DamagedHeic(String),
     /// The image is larger than the import limit allows.
     #[error("the image is {width} \u{d7} {height}; RePixel opens images up to {max_pixels} pixels and {max_edge} pixels per edge")]
     TooLarge { width: u32, height: u32, max_pixels: u64, max_edge: u32 },

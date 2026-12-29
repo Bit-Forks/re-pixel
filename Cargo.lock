@@ -2268,6 +2268,7 @@ dependencies = [
  "craft-draw",
  "craft-font-manager",
  "craft-gpu",
+ "craft-heif",
  "craft-host",
  "craft-i18n",
  "craft-image-codecs",
@@ -2854,6 +2855,15 @@ dependencies = [
  "pollster 1.0.3",
  "serde",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "craft-heif"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=5c5e0d52c387c0a4ae2908a07e476d7584f60362#5c5e0d52c387c0a4ae2908a07e476d7584f60362"
+dependencies = [
+ "heic-rs",
+ "rayon",
 ]
 
 [[package]]
@@ -6020,6 +6030,15 @@ name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+
+[[package]]
+name = "heic-rs"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8883c3bfa6b4ff19a40e52a6dc051c5612cbe21bf408fc6d4875e8dfd777cb66"
+dependencies = [
+ "rayon",
+]
 
 [[package]]
 name = "hermit-abi"
