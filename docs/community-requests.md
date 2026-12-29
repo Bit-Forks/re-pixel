@@ -229,7 +229,7 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 - **Built:** HEIC and HEIF photos open in the window and in `repixel-cli`, with Craft's own decoder
   ([what changed](progress/2026-12-29-open-heic-photos.md)). Results are still saved as PNG or JPEG.
 - **Not opened:** 4:2:2 and 4:4:4 photos (some Canon and Sony cameras), HDR photos in HLG or PQ, and AVIF.
-- **Still needed:** a try with photos straight from an iPhone, and on Windows and Linux.
+- **Still needed:** a try on Windows and Linux. A photo straight from an iPhone works on a Mac.
 - **Code:** `crates/image-io/src/heic.rs`.
 - **Status:** In progress, for 0.7.0.
 

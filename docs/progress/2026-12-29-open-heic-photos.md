@@ -55,3 +55,8 @@ HEIC uses every processor core, JPEG one.
 
 By hand, with files macOS wrote from our sample picture: all eight rotations and the 8- and 10-bit Display P3 files match
 what macOS shows, within about one level of 255 on average.
+
+Also by hand, with one photo straight from an iPhone (24 megapixels, Display P3, stored turned, with an HDR gain map): it
+opens upright in the window and in `repixel-cli`, and matches macOS as closely. It takes 0.13 s and 0.40 GB, and the same
+picture as a JPEG 0.14 s and 0.35 GB. Fine detail enlarged two parts of it, saved as PNG and JPEG with the photo's
+information, and with the place only when asked. The photo is not in the repository.
