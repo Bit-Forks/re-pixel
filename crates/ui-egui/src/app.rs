@@ -262,10 +262,12 @@ impl RePixelApp {
                 app.fine_detail_choice &= model.fine_detail_version().is_none() || !needs.is_some_and(|n| n.short_of_memory);
             }
         }
-        app.notice = app.engine.state().missing_card.as_ref().map(|card| {
-            let gone = app.tr.t("The graphics card chosen for the models is not available, so RePixel uses Automatic:");
-            format!("{gone} {card}")
-        });
+        app.notice = app
+            .engine
+            .state()
+            .missing_card
+            .as_ref()
+            .map(|card| app.tr.with("The graphics card chosen for the models is not available, so RePixel uses Automatic: {}", card));
         app.apply_settings(true);
         app.refresh_presets();
         app
@@ -288,7 +290,7 @@ impl RePixelApp {
         let service = Arc::new(service);
         let jobs: Arc<dyn Jobs> = Arc::new(ThreadJobs);
         let info = AppInfo { id: APP_ID, name: "RePixel", version: env!("CARGO_PKG_VERSION") };
-        let host = Arc::new(Host::builder(info).files(service.clone()).jobs(jobs.clone()).build());
+        let host = Arc::new(Host::builder(info).i18n(self.tr.i18n()).lang(self.tr.lang()).files(service.clone()).jobs(jobs.clone()).build());
         {
             // The engine's background jobs repaint the window when they have news.
             let ctx = ctx.clone();
@@ -313,6 +315,7 @@ impl RePixelApp {
     fn apply_settings(&mut self, start: bool) {
         let prefs = self.settings.get().clone();
         self.env.mode = prefs.mode();
+        self.set_language(Tr::new(&prefs.interface.language));
         self.dispatch(Command::ModelsSetPhotoVersion { version: prefs.photo_version() });
         // Only while it is installed: otherwise the engine's own choice for this computer stands.
         if let Some(version) = prefs.fine_detail_version().filter(|v| matches!(self.availability(v.model()), Availability::Ready { .. })) {
@@ -320,6 +323,26 @@ impl RePixelApp {
         }
         if start {
             self.dispatch(Command::EnhanceSetScale { request: ScaleRequest::Factor { factor: prefs.default_scale() } });
+        }
+    }
+
+    /// Shows the interface in `tr`'s language from the next pass on: its own texts, the framework's, the menus and the
+    /// shapes of the characters Chinese, Japanese and Korean share.
+    fn set_language(&mut self, tr: Tr) {
+        self.env.direction = tr.direction();
+        if tr.lang() == self.tr.lang() {
+            return;
+        }
+        self.tr = tr;
+        // What was said last was said in the language before.
+        self.notice = None;
+        let (Some(ctx), Some(host)) = (self.ctx.clone(), self.host.as_ref()) else { return };
+        let host = Arc::new(host.with_lang(self.tr.lang()));
+        (*host).clone().install(&ctx);
+        self.host = Some(host);
+        crate::start::interface_fonts(self.tr.code(), sys_locale::get_locales()).install(&ctx);
+        if let Some(menus) = self.menus.as_mut() {
+            menus.translate(&ctx, &self.tr);
         }
     }
 
@@ -438,7 +461,7 @@ impl RePixelApp {
         let settings = state.current();
         let why_not = |a: &Availability| match a {
             Availability::Ready { .. } => None,
-            Availability::Unavailable { reason } => Some(reason.clone()),
+            Availability::Unavailable { reason } => Some(self.tr.message(reason)),
         };
         let needs = self.preset_needs.get(name).map(Vec::as_slice).unwrap_or_default();
         needs
@@ -450,7 +473,7 @@ impl RePixelApp {
                 // The version that runs may have been changed since.
                 _ => match why_not(self.upscale()) {
                     Some(why) => Some((DownloadModel::upscaler(state.runs(settings.model)), why)),
-                    None => (need.model == DownloadModel::General && !self.denoise).then(|| (need.model, need.reason.clone())),
+                    None => (need.model == DownloadModel::General && !self.denoise).then(|| (need.model, self.tr.message(&need.reason))),
                 },
             })
             .collect()
@@ -541,7 +564,7 @@ impl RePixelApp {
                 started = Some(job.id);
             }
             Ok(_) => self.last_error = None,
-            Err(e) => self.last_error = Some(e.to_string()),
+            Err(e) => self.last_error = Some(self.tr.message(&e.to_string())),
         }
         self.take_events();
         started
@@ -565,7 +588,7 @@ impl RePixelApp {
     /// Opens a model's file in the person's browser.
     pub(crate) fn open_in_browser(&mut self, address: &str) {
         if let Err(why) = craft::platform::open::open_external(address) {
-            self.last_error = Some(format!("{} {why}", self.tr.t("The browser could not be opened:")));
+            self.last_error = Some(self.tr.with("The browser could not be opened: {}", &why.to_string()));
         }
     }
 
@@ -639,7 +662,7 @@ impl RePixelApp {
                                 }
                                 Some(DownloadModel::Compression | DownloadModel::Dust) | None => {}
                             }
-                            let text = format!("{} {}", self.tr.t("Installed"), entry.output.clone().unwrap_or_default());
+                            let text = self.tr.with("Installed {}", entry.output.as_deref().unwrap_or_default());
                             self.say(&text);
                             self.notice = Some(text);
                         }
@@ -653,7 +676,7 @@ impl RePixelApp {
                             self.say(&panels::job_label(&self.tr, &entry));
                         }
                         (JobKind::Export, repixel_core::JobState::Finished) => {
-                            let mut text = format!("{} {}", self.tr.t("Saved as"), entry.output.clone().unwrap_or_default());
+                            let mut text = self.tr.with("Saved as {}", entry.output.as_deref().unwrap_or_default());
                             for warning in &entry.warnings {
                                 text.push_str(&format!(" \u{b7} {}", panels::export_note(&self.tr, warning)));
                             }
@@ -661,8 +684,9 @@ impl RePixelApp {
                             self.notice = Some(text);
                         }
                         (_, repixel_core::JobState::Failed { message }) => {
-                            self.say(message);
-                            self.last_error = Some(message.clone());
+                            let text = self.tr.message(message);
+                            self.say(&text);
+                            self.last_error = Some(text);
                         }
                         _ => {}
                     }
@@ -696,7 +720,7 @@ impl RePixelApp {
     /// Why Enhance cannot run for the selected image, when it cannot.
     pub(crate) fn run_refusal(&self) -> Option<String> {
         if let Availability::Unavailable { reason } = self.needed() {
-            return Some(reason.clone());
+            return Some(self.tr.message(reason));
         }
         self.unavailable(&Command::EnhanceRunSelection { save: None })
     }
@@ -728,23 +752,20 @@ impl RePixelApp {
                 }
                 self.last_error = (!skipped.is_empty()).then(|| {
                     let names: Vec<String> = skipped.iter().map(|s| s.name.clone()).collect();
-                    format!("{} {}", self.tr.t("Not opened:"), names.join(", "))
+                    self.tr.with("Not opened: {}", &names.join(", "))
                 });
             }
             Ok(Outcome::Installed { which, model, bound }) => {
                 self.last_error = None;
                 // The model just installed is the one the person means to use next.
                 let _ = self.engine.execute(Command::EnhanceSetModel { model: which });
-                let text = if bound {
-                    format!("{} {model}", self.tr.t("Installed"))
-                } else {
-                    format!("{} {model}; {}", self.tr.t("Installed"), self.tr.t("upscaling keeps the model already chosen"))
-                };
+                let text =
+                    if bound { self.tr.with("Installed {}", &model) } else { self.tr.with("Installed {}; upscaling keeps the model already chosen", &model) };
                 self.say(&text);
                 self.notice = Some(text);
             }
             Ok(_) => self.last_error = None,
-            Err(e) => self.last_error = Some(e.to_string()),
+            Err(e) => self.last_error = Some(self.tr.message(&e.to_string())),
         }
         // The panels redraw from the state every pass; the events that need an answer get one.
         self.take_events();
@@ -756,12 +777,12 @@ impl RePixelApp {
         if command.info().kind != repixel_engine::CommandKind::Query {
             return Err(format!("{} changes state; dispatch it", command.id()));
         }
-        self.engine.execute(command).map_err(|e| e.to_string())
+        self.engine.execute(command).map_err(|e| self.tr.message(&e.to_string()))
     }
 
     /// Why `command` cannot run now, or `None` when it can.
     pub fn unavailable(&self, command: &Command) -> Option<String> {
-        self.engine.check(command).err().map(|e: EngineError| e.to_string())
+        self.engine.check(command).err().map(|e: EngineError| self.tr.message(&e.to_string()))
     }
 
     /// Runs a window command, from a menu, a key, the command palette or a button.
@@ -943,7 +964,11 @@ impl RePixelApp {
             if !page.is_empty() {
                 state.selected = page.to_owned();
             }
-            self.prefs_window = Some(PrefsWindow { document: document.custom(custom), state, models });
+            let mut document = document.custom(custom);
+            if let Some(host) = &self.host {
+                document.relabel(host);
+            }
+            self.prefs_window = Some(PrefsWindow { document, state, models });
         }
     }
 
@@ -962,7 +987,7 @@ impl RePixelApp {
                 view.error = Some(why);
             }
             None => {
-                let text = format!("{} {}", self.tr.t("Models download to"), crate::preferences::shown_path(&view.folder));
+                let text = self.tr.with("Models download to {}", &crate::preferences::shown_path(&view.folder));
                 self.say(&text);
                 self.notice = Some(text);
             }
@@ -983,7 +1008,7 @@ impl RePixelApp {
             }
             None => {
                 let text = match &view.chosen {
-                    Some(card) => format!("{} {card}", self.tr.t("Models run on")),
+                    Some(card) => self.tr.with("Models run on {}", card),
                     None => self.tr.t("Models run on the graphics card RePixel chooses"),
                 };
                 self.say(&text);
@@ -1185,7 +1210,7 @@ impl RePixelApp {
             _ => download_title(&tr, model, window.denoise_only),
         };
         let must_accept = offer.files.iter().any(|f| f.accept_required);
-        let refusal = offer.needs.as_ref().and_then(|n| n.refusal.clone());
+        let refusal = offer.needs.as_ref().and_then(|n| n.refusal.as_deref()).map(|refusal| tr.message(refusal));
         let card_memory = offer.needs.as_ref().and_then(|n| n.card_memory);
         let may_accept = offer.needs.as_ref().is_some_and(|n| n.unread_card == Some(UnreadCard::MayAccept));
         let risk = may_accept && window.risk_accepted;
@@ -1233,13 +1258,11 @@ impl RePixelApp {
                 if let Some(needs) = &offer.needs {
                     if let (true, Some(card_memory)) = (may_accept, card_memory) {
                         let card = needs.card.clone().unwrap_or_else(|| tr.t("This graphics card"));
-                        let unread = format!("{} {card} {}", tr.t("RePixel cannot read how much memory"), tr.t("has of its own."));
+                        let unread = tr.with("RePixel cannot read how much memory {} has of its own.", &card);
                         let _ = Notice::new(Tone::Warn, unread).show(ui);
-                        let label = format!(
-                            "{} {} GB {}",
-                            tr.t("My graphics card has at least"),
-                            card_memory >> 30,
-                            tr.t("of its own memory; install and run this model on it at my own risk")
+                        let label = tr.with(
+                            "My graphics card has at least {} GB of its own memory; install and run this model on it at my own risk",
+                            &(card_memory >> 30).to_string(),
                         );
                         let _ = Checkbox::new(Bind::bound(&mut window.risk_accepted)).label(label).show(ui);
                     } else if let Some(refusal) = &needs.refusal {
@@ -1260,9 +1283,9 @@ impl RePixelApp {
                 for file in &offer.files {
                     ui.add_space(ui.spacing().item_spacing.y);
                     let _ = Text::new(file.file.clone()).role(TypeRole::BodyStrong).show(ui);
-                    let _ = Text::new(format!("{} \u{b7} {} \u{b7} {}", file.licence, size_text(file.bytes), file.host)).shade(Shade::Muted).show(ui);
+                    let _ = Text::new(format!("{} \u{b7} {} \u{b7} {}", tr.t(&file.licence), size_text(file.bytes), file.host)).shade(Shade::Muted).show(ui);
                     if let Some(note) = &file.note {
-                        let _ = Text::new(note.clone()).shade(Shade::Muted).show(ui);
+                        let _ = Text::new(tr.t(note)).shade(Shade::Muted).show(ui);
                     }
                     if let Some(url) = &file.url {
                         let _ = Text::new(url.clone()).shade(Shade::Faint).show(ui);
@@ -1299,10 +1322,16 @@ impl RePixelApp {
         }
         let out = preferences.show(ui, &mut window.document);
         let models = window.models.clone();
+        let before = self.tr.lang();
         if out.applied || out.closed.is_some_and(|c| c == craft::ui::patterns::preferences::Closed::Ok) {
             let saved = window.document.saved().clone();
             self.settings.set(saved);
             self.apply_settings(false);
+        }
+        // The window itself, when it stays open after Apply: its pages, rows and the app's own part.
+        if let (true, Some(window), Some(host)) = (self.tr.lang() != before, self.prefs_window.as_mut(), &self.host) {
+            window.document.relabel(host);
+            models.tr.set(Some(self.tr.clone()));
         }
         if let Some(change) = models.change.take() {
             self.change_models_folder(change, &models);
@@ -1347,12 +1376,12 @@ fn panel_name(model: DownloadModel) -> &'static str {
 /// "Download" and `model` as the panel calls it, in our own words (`denoise_only`: only General's denoise weights).
 pub(crate) fn download_title(tr: &Tr, model: DownloadModel, denoise_only: bool) -> String {
     match model {
-        DownloadModel::FineDetail | DownloadModel::FineDetailLight => format!("{} {}", tr.t("Download"), tr.t(UpscaleModel::FineDetail.label())),
+        DownloadModel::FineDetail | DownloadModel::FineDetailLight => tr.with("Download {}", &tr.t(UpscaleModel::FineDetail.label())),
         DownloadModel::Faces => tr.t("Download Face Model"),
         DownloadModel::Dust => tr.t("Download Dust and Color Model"),
         DownloadModel::Compression => tr.t("Download Compression Repair Model"),
         DownloadModel::General if denoise_only => tr.t("Download Denoise Weights"),
-        _ => format!("{} {}", tr.t("Download"), tr.t(panel_name(model))),
+        _ => tr.with("Download {}", &tr.t(panel_name(model))),
     }
 }
 
@@ -1401,7 +1430,7 @@ fn identity_row(ui: &mut Ui, tr: &Tr, facts: &repixel_engine::ModelFacts) {
     let _ = Row::new().show(ui, |ui, _| {
         let _ = Icon::new(IconSpec::svg(IconId::new("sparkles"))).show(ui);
         let _ = Text::new(facts.name.clone()).role(TypeRole::BodyStrong).show(ui);
-        let _ = Text::new(tr.t("by {}").replace("{}", &facts.maker)).shade(Shade::Muted).show(ui);
+        let _ = Text::new(tr.with("by {}", &facts.maker)).shade(Shade::Muted).show(ui);
         if let Some(parameters) = facts.parameters {
             let _ = Badge::new(short_count(parameters)).variant(Variant::look(Emphasis::Soft, Tone::Accent)).show(ui);
         }
@@ -1413,11 +1442,17 @@ fn identity_row(ui: &mut Ui, tr: &Tr, facts: &repixel_engine::ModelFacts) {
 
 /// A parameter count as a tag: "4B", "84M", "1.2M", "621K".
 fn short_count(n: u64) -> String {
+    let (count, scale) = rounded(n);
+    format!("{count}{}", ["B", "M", "K"][scale])
+}
+
+/// A parameter count to read, and what it counts: billions (0), millions (1) or thousands (2).
+fn rounded(n: u64) -> (String, usize) {
     match n {
-        1_000_000_000.. => format!("{:.0}B", n as f64 / 1e9),
-        10_000_000.. => format!("{:.0}M", n as f64 / 1e6),
-        1_000_000.. => format!("{:.1}M", n as f64 / 1e6),
-        _ => format!("{:.0}K", n as f64 / 1e3),
+        1_000_000_000.. => (format!("{:.0}", n as f64 / 1e9), 0),
+        10_000_000.. => (format!("{:.0}", n as f64 / 1e6), 1),
+        1_000_000.. => (format!("{:.1}", n as f64 / 1e6), 1),
+        _ => (format!("{:.0}", n as f64 / 1e3), 2),
     }
 }
 
@@ -1453,7 +1488,7 @@ fn overview(ui: &mut Ui, tr: &Tr, offer: &Offer) {
     };
     let title = if needs.is_some() { tr.t("What it needs") } else { tr.t("Download") };
     let _ = GroupBox::new(title, None).show(ui, |ui, _| {
-        let from = format!("{} {}", tr.t("From"), hosts_of(files));
+        let from = tr.with("From {}", &hosts_of(files));
         check_row(ui, "cloud", tr.t("Download"), Some(from), Some((size_text(bytes), Tone::Neutral)));
         let Some(needs) = needs else { return };
         let gb = |bytes: u64| format!("{:.1} GB", bytes as f64 / 1e9);
@@ -1463,13 +1498,13 @@ fn overview(ui: &mut Ui, tr: &Tr, offer: &Offer) {
         let (icon, disk) = match needs.disk_free {
             Some(free) => {
                 let short = free < needs.disk;
-                let words = if short && refused { tr.t("Only {} free") } else { tr.t("{} free") };
+                let words = if short && refused { "Only {} free" } else { "{} free" };
                 let (icon, tone) = mark(short);
-                (icon, Some((words.replace("{}", &gb(free)), tone)))
+                (icon, Some((tr.with(words, &gb(free)), tone)))
             }
             None => ("info", None),
         };
-        check_row(ui, icon, tr.t("Disk space"), Some(tr.t("Needs {} while installing").replace("{}", &gb(needs.disk))), disk);
+        check_row(ui, icon, tr.t("Disk space"), Some(tr.with("Needs {} while installing", &gb(needs.disk))), disk);
         if let Some(card_memory) = needs.card_memory {
             let wanted = card_memory >> 30;
             let card = needs.card.clone().unwrap_or_else(|| tr.t("This graphics card"));
@@ -1478,29 +1513,29 @@ fn overview(ui: &mut Ui, tr: &Tr, offer: &Offer) {
                 (Some(UnreadCard::MayAccept), _) => ("warning", Some((format!("{card}: {}", tr.t("memory not read")), Tone::Warn))),
                 (None, Some(here)) => {
                     let short = whole_gb(here) < wanted;
-                    let words = if short && refused { tr.t("only {} GB") } else { tr.t("{} GB") };
+                    let words = if short && refused { "only {} GB" } else { "{} GB" };
                     let (icon, tone) = mark(short);
-                    (icon, Some((format!("{card}: {}", words.replace("{}", &whole_gb(here).to_string())), tone)))
+                    (icon, Some((format!("{card}: {}", tr.with(words, &whole_gb(here).to_string())), tone)))
                 }
                 (None, None) => ("info", None),
             };
             Divider::horizontal().show(ui);
-            check_row(ui, icon, tr.t("Graphics card"), Some(tr.t("Needs {} GB of its own").replace("{}", &wanted.to_string())), tag);
+            check_row(ui, icon, tr.t("Graphics card"), Some(tr.with("Needs {} GB of its own", &wanted.to_string())), tag);
         }
         let wanted = needs.memory >> 30;
         let (icon, memory) = match needs.memory_here {
             Some(here) => {
                 let short = whole_gb(here) < wanted;
-                let words = if short && refused { tr.t("only {} GB") } else { tr.t("{} GB") };
+                let words = if short && refused { "only {} GB" } else { "{} GB" };
                 let (icon, tone) = mark(short);
-                (icon, Some((format!("{this}: {}", words.replace("{}", &whole_gb(here).to_string())), tone)))
+                (icon, Some((format!("{this}: {}", tr.with(words, &whole_gb(here).to_string())), tone)))
             }
             None => ("info", None),
         };
         Divider::horizontal().show(ui);
-        check_row(ui, icon, tr.t("Memory"), Some(tr.t("Needs {} GB").replace("{}", &wanted.to_string())), memory);
+        check_row(ui, icon, tr.t("Memory"), Some(tr.with("Needs {} GB", &wanted.to_string())), memory);
         if let Some(tile) = needs.seconds_per_tile {
-            let speed = tr.t("About {} per 1024-pixel square").replace("{}", &crate::panels::duration_text(tr, tile));
+            let speed = tr.with("About {} per 1024-pixel square", &crate::panels::duration_text(tr, tile));
             let mut on = match (offer.model, cfg!(target_os = "macos")) {
                 (DownloadModel::FineDetailLight, true) => tr.t("Measured with the full version on an Apple M4"),
                 (DownloadModel::FineDetailLight, false) => tr.t("Measured with the full version on an RTX 3070"),
@@ -1508,7 +1543,7 @@ fn overview(ui: &mut Ui, tr: &Tr, offer: &Offer) {
                 (_, false) => tr.t("Measured on an RTX 3070"),
             };
             if let Some(setup) = needs.setup_seconds {
-                on.push_str(&tr.t("; the first run takes {} more").replace("{}", &crate::panels::duration_text(tr, setup)));
+                on = tr.fill("{measured}; the first run takes {time} more", &[("measured", &on), ("time", &crate::panels::duration_text(tr, setup))]);
             }
             Divider::horizontal().show(ui);
             check_row(ui, "clock", speed, Some(on), None);
@@ -1518,12 +1553,6 @@ fn overview(ui: &mut Ui, tr: &Tr, offer: &Offer) {
 
 /// The Model details tab: what the model is, as aligned rows. The licences are the files' own, each once.
 fn model_details(ui: &mut Ui, tr: &Tr, facts: &repixel_engine::ModelFacts, files: &[repixel_engine::FileTerms]) {
-    let count = |n: u64| match n {
-        1_000_000_000.. => tr.t("About {} billion").replace("{}", &format!("{:.0}", n as f64 / 1e9)),
-        10_000_000.. => tr.t("About {} million").replace("{}", &format!("{:.0}", n as f64 / 1e6)),
-        1_000_000.. => tr.t("About {} million").replace("{}", &format!("{:.1}", n as f64 / 1e6)),
-        _ => tr.t("About {} thousand").replace("{}", &format!("{:.0}", n as f64 / 1e3)),
-    };
     let mut licences: Vec<&str> = Vec::new();
     for file in files {
         if !licences.contains(&file.licence.as_str()) {
@@ -1534,15 +1563,23 @@ fn model_details(ui: &mut Ui, tr: &Tr, facts: &repixel_engine::ModelFacts, files
         summary_row(ui, tr.t("Model"), facts.name.clone(), None);
         summary_row(ui, tr.t("Made by"), facts.maker.clone(), None);
         if let Some(parameters) = facts.parameters {
-            summary_row(ui, tr.t("Parameters"), count(parameters), None);
+            let (count, scale) = rounded(parameters);
+            let about = ["About {} billion", "About {} million", "About {} thousand"][scale];
+            summary_row(ui, tr.t("Parameters"), tr.with(about, &count), None);
         }
         if let Some(decoder) = &facts.decoder {
-            let help = format!("{} {} \u{b7} {}", tr.t("By"), decoder.maker, tr.t("{} parameters").replace("{}", &count(decoder.parameters).to_lowercase()));
+            let (count, scale) = rounded(decoder.parameters);
+            let by = [
+                "By {maker} \u{b7} about {count} billion parameters",
+                "By {maker} \u{b7} about {count} million parameters",
+                "By {maker} \u{b7} about {count} thousand parameters",
+            ][scale];
+            let help = tr.fill(by, &[("maker", &decoder.maker), ("count", &count)]);
             summary_row(ui, tr.t("Decoder"), decoder.name.clone(), Some(Help::Text(Label::from(help))));
         }
         if let Some(precision) = &facts.precision {
-            let help = facts.published_precision.as_ref().map(|p| Help::Text(Label::from(tr.t("Converted from {} when installing").replace("{}", p))));
-            summary_row(ui, tr.t("Precision"), tr.t("{} weights").replace("{}", precision), help);
+            let help = facts.published_precision.as_ref().map(|p| Help::Text(Label::from(tr.with("Converted from {} when installing", p))));
+            summary_row(ui, tr.t("Precision"), tr.with("{} weights", precision), help);
         }
         if let Some(method) = &facts.method {
             summary_row(ui, tr.t("How it works"), tr.t(method), None);
@@ -1551,7 +1588,7 @@ fn model_details(ui: &mut Ui, tr: &Tr, facts: &repixel_engine::ModelFacts, files
             let scales: Vec<String> = facts.scales.iter().map(|s| format!("{s}\u{d7}")).collect();
             summary_row(ui, tr.t("Scales"), scales.join(", "), None);
         }
-        summary_row(ui, tr.t("Licences"), licences.join(" \u{b7} "), None);
+        summary_row(ui, tr.t("Licences"), licences.iter().map(|l| tr.t(l)).collect::<Vec<_>>().join(" \u{b7} "), None);
         if let Some(training) = &facts.training {
             summary_row(ui, tr.t("Training data"), tr.t(training), None);
         }
@@ -1566,7 +1603,7 @@ fn problems(tr: &Tr, needs: &repixel_engine::Needs, refusal: &str) -> (String, V
     let mut reasons = Vec::new();
     let full_disk = needs.disk_free.is_some_and(|free| free < needs.disk);
     if let Some(free) = needs.disk_free.filter(|_| full_disk) {
-        reasons.push(tr.t("Not enough disk space. Free up {}, or keep models on another drive.").replace("{}", &gb(needs.disk - free)));
+        reasons.push(tr.with("Not enough disk space. Free up {}, or keep models on another drive.", &gb(needs.disk - free)));
     }
     if needs.card_memory.zip(needs.card_memory_here).is_some_and(|(wanted, here)| whole_gb(here) < wanted >> 30) {
         reasons.push(tr.t("This graphics card has too little memory of its own."));
@@ -1574,7 +1611,7 @@ fn problems(tr: &Tr, needs: &repixel_engine::Needs, refusal: &str) -> (String, V
     if needs.memory_here.is_some_and(|here| whole_gb(here) < needs.memory >> 30) {
         reasons.push(tr.t("This computer has too little memory."));
     }
-    let first = if reasons.is_empty() { refusal.to_owned() } else { reasons.remove(0) };
+    let first = if reasons.is_empty() { tr.message(refusal) } else { reasons.remove(0) };
     (first, reasons, full_disk)
 }
 
@@ -1606,9 +1643,20 @@ impl HasDisplayHandle for NoParent {
 impl ShellApp for RePixelApp {
     fn frame_input(&mut self) -> FrameInput {
         let states = self.command_states();
+        // A command's name is its menu item's, in the interface language; the framework knows only the English one.
+        let mut names = self.menus.as_ref().map(Menus::names).unwrap_or_default();
+        // The canvas gives its own commands their state.
+        names.retain(|(command, _)| ViewCommands::from_ref(command).is_none());
+        let named = |command: &CommandRef| match names.iter().find(|(c, _)| c == command) {
+            Some((_, name)) => CommandState::new().title(name.as_str()),
+            None => CommandState::new(),
+        };
         self.command_states.edit(|all| {
+            for (command, _) in &names {
+                all.set(command.clone(), named(command));
+            }
             for (command, enabled, checked) in &states {
-                let mut state = CommandState::new().enabled(*enabled);
+                let mut state = named(command).enabled(*enabled);
                 if let Some(checked) = checked {
                     state = state.checked(*checked);
                 }
@@ -1667,11 +1715,13 @@ impl ShellApp for RePixelApp {
 /// desktop binary installs what this build has. `open` are files or folders to open at start (the command line),
 /// opened as drops are: each on its own, folders as folders.
 pub fn run(services: Services, open: Vec<PathBuf>) -> Result<(), String> {
-    let tr = Tr::english();
     let (settings, report) = SettingsStore::<Prefs>::open(Location::Auto);
     if report.has_problems() {
         log::warn!("the settings file had problems and was partly reset; see the backup next to it");
     }
+    let language = settings.get().interface.language.clone();
+    let tr = Tr::new(&language);
+    log::info!("the interface is in {} (setting: {language})", tr.code());
     // Window placement lives beside the settings; in memory when settings are (REPIXEL_CONFIG_DIR set and empty).
     let placement = match settings.dir() {
         Some(dir) => Store::at(&dir.join("windows.toml")),
@@ -1680,7 +1730,7 @@ pub fn run(services: Services, open: Vec<PathBuf>) -> Result<(), String> {
     // The app draws its own title bar (the cube and the name); `REPIXEL_TITLEBAR=system` gives the system's back.
     let frame = policy::decide_for(Prefix::new("REPIXEL"), policy::Backend::from_env(), policy::TitleBarPref::Integrated);
     let spec = AppSpec::new(APP_ID, "RePixel", Defaults::new(WINDOW, WINDOW_MIN)).placement(Arc::new(Mutex::new(placement))).frame(frame);
-    crate::start::run(spec, move |ctx: &Context| {
+    crate::start::run(spec, tr.code().to_owned(), move |ctx: &Context| {
         let mut app = RePixelApp::new(Engine::new(services), tr).with_settings(settings).with_host(ctx).with_system_menus(ctx);
         if !open.is_empty() {
             app.open_dropped(open);

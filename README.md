@@ -45,6 +45,7 @@ compressed for this example (`samples/sample-compressed.jpg`). These screenshots
 - **Batch processing:** queue many images, enhance them all, and export as PNG or JPEG. Exports can keep the
   original files' dates and the photos' own information (EXIF). Originals are never overwritten.
 - **Presets:** save all the settings under a name and use them again on any image, in the app and on the command line.
+- **Languages:** English and Simplified Chinese. [Help translate](docs/translations.md).
 - **Compare:** Original, Enhanced, Split and Side by Side views, with zoom and pan.
 - **Crop, rotate, flip and straighten** before enlarging.
 - **Large images:** processed in seamless tiles in the background, with progress and Stop.

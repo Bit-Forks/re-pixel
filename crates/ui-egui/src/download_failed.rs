@@ -53,7 +53,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut RePixelApp) {
     let busy = window.installing.is_some();
     let chosen_by_hand = matches!(problem.reason, DownloadReason::WrongFile | DownloadReason::FileMissing);
     let title = if chosen_by_hand { tr.t("Model Not Installed") } else { tr.t("Download Failed") };
-    let what = tr.t(problem.reason.what()).replace("{}", problem.site.as_deref().unwrap_or_default());
+    let what = tr.with(problem.reason.what(), problem.site.as_deref().unwrap_or_default());
     let can_choose = app.can_pick();
     let mut open = true;
     let mut choose = false;
@@ -67,7 +67,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut RePixelApp) {
         ui.add_space(gap);
         let _ = GroupBox::new(tr.t("Install it by hand"), None).show(ui, |ui, _| {
             for file in &problem.files {
-                let from = tr.t("{size} from {site}").replace("{size}", &size_text(file.bytes)).replace("{site}", &file.site);
+                let from = tr.fill("{size} from {site}", &[("size", &size_text(file.bytes)), ("site", &file.site)]);
                 step(ui, "file", file.file.clone(), from, |ui| {
                     let visible = tr.t("Open in Browser");
                     let button = Button::new(format!("{visible}: {}", file.file)).painted(visible).tooltip(file.address.clone());

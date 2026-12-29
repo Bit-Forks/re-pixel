@@ -23,6 +23,7 @@ mod fine_detail;
 mod loader;
 mod log_file;
 mod menus;
+mod messages;
 mod panels;
 mod preferences;
 mod preset_field;

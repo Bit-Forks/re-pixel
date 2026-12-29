@@ -130,6 +130,8 @@ pub(crate) struct ModelsLink {
     pub card_change: Cell<Option<Option<String>>>,
     /// What the engine reported after that change.
     pub card_view: Cell<Option<CardView>>,
+    /// The interface's new language, once Apply changed it, taken by the app's part on its next pass.
+    pub tr: Cell<Option<Tr>>,
 }
 
 /// The app's part of the Preferences window: the Models page and the export folder row.
@@ -168,7 +170,7 @@ impl AppPreferences {
         }
         if self.cards.offers_a_choice() {
             let help = Help::Text(Label::from(tr.t("The card the models run on. Automatic lets RePixel choose, which suits most computers.")));
-            let absent = self.cards.chosen.iter().filter(|_| self.cards.missing).map(|c| (c, format!("{c} ({})", tr.t("not available"))));
+            let absent = self.cards.chosen.iter().filter(|_| self.cards.missing).map(|c| (c, tr.with("{} (not available)", c)));
             let named = self.cards.cards.iter().map(|c| (c, c.clone())).chain(absent);
             let entries: Vec<Entry<Option<String>>> =
                 std::iter::once(Entry::new(None, tr.t("Automatic"))).chain(named.map(|(card, shown)| Entry::new(Some(card.clone()), shown))).collect();
@@ -185,6 +187,13 @@ impl AppPreferences {
         }
         if let Some(error) = &self.cards.error {
             let _ = Text::new(error.clone()).role(TypeRole::BodyStrong).show(ui);
+        }
+    }
+
+    /// Takes the interface's new language, if it was changed while the window stays open.
+    fn take_language(&mut self) {
+        if let Some(tr) = self.link.tr.take() {
+            self.tr = tr;
         }
     }
 
@@ -244,6 +253,7 @@ impl AppPreferences {
 
 impl CustomSettings<Prefs> for AppPreferences {
     fn row(&mut self, ui: &mut Ui, key: &str, draft: &mut SettingsDraft) {
+        self.take_language();
         if key == EXPORT_FOLDER {
             let request = PickRequest::folder("export").title(self.tr.t("Choose Export Folder"));
             let _ = PathSetting::new(self.tr.t("Folder"), key, draft, request).placeholder(self.tr.t("Next to the original")).show(ui);
@@ -251,6 +261,7 @@ impl CustomSettings<Prefs> for AppPreferences {
     }
 
     fn page(&mut self, ui: &mut Ui, page: &str, _draft: &mut SettingsDraft) {
+        self.take_language();
         if page == MODELS_PAGE {
             // One group, so the controls of its fields line up.
             let _ = FieldGroup::new(self.tr.t("Models")).show(ui, |ui, _| self.models_page(ui));

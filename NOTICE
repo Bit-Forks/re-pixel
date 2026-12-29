@@ -31,6 +31,10 @@ source is at the addresses given, and their licence files ship with them:
 - option-ext 0.2.0 (https://github.com/soc/option-ext), through the shared AI layer
 Shipped in the repixel desktop app and repixel-cli.
 
+Interface translations. crates/ui-egui/locales/zh-hans/common.tsv is a copy from storytold/craft-i18n
+(https://github.com/storytold/craft-i18n), MIT OR Apache-2.0; ATTRIBUTION.md says where the others come from.
+Shipped in the repixel desktop app.
+
 AI model weights are downloaded by the user from their publishers and are not distributed with RePixel;
 their licences are listed in docs/model-licensing.md. The face model (GFPGAN v1.4, TencentARC) and its face finder
 (YuNet, Shiqi Yu, OpenCV Zoo, MIT) are fetched from their publishers' own releases only when a person asks for them

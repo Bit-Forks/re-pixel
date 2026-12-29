@@ -10,16 +10,20 @@
 //!   `ci`, which checks that the committed one is up to date.
 //! - `speed [--pictures N] REPIXEL_CLI [MODEL...]`: how long each installed model takes here, for docs/speed.md. Not part
 //!   of `ci`.
+//! - `texts`: what each language of the interface still needs, for docs/translations.md. Not part of `ci`.
 
 mod hicolor;
 mod ico;
 mod icon;
 mod layers;
 mod speed;
+mod texts;
 
 use craft_xtask::runner::{self, RunOptions, Step, TestMode};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+
+const USAGE: &str = "usage: cargo xtask <ci | egui-fork | layers | icon [--frame] PICTURE [FILE] | ico | hicolor | speed REPIXEL_CLI [MODEL...] | texts>";
 
 fn main() -> ExitCode {
     let arg = std::env::args().nth(1);
@@ -31,7 +35,8 @@ fn main() -> ExitCode {
         Some("ico") => windows_icon(&root_or_exit()),
         Some("hicolor") => linux_icons(&root_or_exit()),
         Some("speed") => speed::measure(&root_or_exit(), std::env::args().skip(2)),
-        _ => Err("usage: cargo xtask <ci | egui-fork | layers | icon [--frame] PICTURE [FILE] | ico | hicolor | speed REPIXEL_CLI [MODEL...]>".to_owned()),
+        Some("texts") => texts::report(&root_or_exit()),
+        _ => Err(USAGE.to_owned()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

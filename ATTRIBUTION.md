@@ -98,6 +98,16 @@ layout as the GFPGAN file itself shows it (checked against the file's own storag
 paper (Wang et al., arXiv 2107.10833) and as implied by the published weights' tensor names and shapes. It was
 written from that description; no upstream source code was copied.
 
-At run time the desktop app uses the Craft framework's built-in interface faces and, when a catalog exists, the
-interface translations from storytold/craft-i18n; their notices are listed in [NOTICE](NOTICE) when they ship.
+**Interface translations** (`crates/ui-egui/locales/`), MIT OR Apache-2.0:
+
+- `zh-hans/common.tsv` (Simplified Chinese): the words the Craft apps share, an unchanged copy from
+  [storytold/craft-i18n](https://github.com/storytold/craft-i18n) at `fa24f0d1b1096c62f67f4b4906683e0f62e01299`. Its
+  contributors are listed in that repository's `ATTRIBUTION.md`; parts of it are AI-assisted.
+- `zh-hans/repixel.tsv` (Simplified Chinese): from the translation by the author of
+  [pull request 58](https://github.com/juansebsol/re-pixel/pull/58), offered in
+  [storytold/craft-i18n pull request 1078](https://github.com/storytold/craft-i18n/pull/1078). The texts added and changed
+  since are AI-assisted, written from the meaning of the English. Not reviewed by a native speaker.
+
+At run time the desktop app uses the Craft framework's built-in interface faces; their notices are listed in
+[NOTICE](NOTICE) when they ship.
 Rust dependencies are covered by their own licences (policy in `deny.toml`).

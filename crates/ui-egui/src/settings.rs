@@ -5,6 +5,7 @@
 //! `%APPDATA%\repixel\` on Windows, `~/.config/repixel/` on Linux. `REPIXEL_CONFIG_DIR` overrides the folder; set
 //! and empty, it keeps settings in memory only (tests, agents).
 
+use crate::tr::{MATCH_SYSTEM, Tr};
 use craft::settings::{DocumentMut, MigrateError, Settings};
 use craft::theme::ModeChoice;
 use craft::ui::patterns::preferences::{PageInfo, SettingRule, SettingsDocument, StandardPage};
@@ -82,6 +83,8 @@ pub(crate) const KEEP_LOCATION: (&str, &str) = ("Include where the photo was tak
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Interface {
+    /// The language's code (`"en"`, `"zh-hans"`), or `"auto"` for the system's.
+    pub language: String,
     /// `"dark"`, `"light"` or `"system"`.
     pub appearance: String,
     /// Whether the settings column at the end edge shows. Not shown in Preferences (Window menu).
@@ -94,7 +97,7 @@ pub struct Interface {
 
 impl Default for Interface {
     fn default() -> Self {
-        Interface { appearance: "dark".to_owned(), side_panel: true, queue: true, queue_height: 0.0 }
+        Interface { language: MATCH_SYSTEM.to_owned(), appearance: "dark".to_owned(), side_panel: true, queue: true, queue_height: 0.0 }
     }
 }
 
@@ -202,7 +205,12 @@ impl Prefs {
 /// The Preferences window's model over `saved`. Its Models page and the export folder's row are the app's own
 /// ([`crate::preferences`]): the models folder is kept in the shared AI store, not in this file.
 pub(crate) fn document(saved: Prefs) -> Option<SettingsDocument<Prefs>> {
+    // Each language under its own name, whatever the interface is in.
+    let languages = Tr::languages();
+    let languages: Vec<(&str, &str)> =
+        std::iter::once((MATCH_SYSTEM, "Match System")).chain(languages.iter().map(|(code, name)| (code.as_str(), name.as_str()))).collect();
     let rules = vec![
+        SettingRule::new("interface.language").label("Language").choices(&languages),
         SettingRule::new("interface.appearance").label("Appearance").choices(&[("dark", "Dark"), ("light", "Light"), ("system", "Match System")]),
         SettingRule::new("interface.sidePanel").hidden(),
         SettingRule::new("interface.queue").hidden(),

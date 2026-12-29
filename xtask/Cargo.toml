@@ -16,3 +16,6 @@ craft = { workspace = true }
 craft-xtask = { workspace = true }
 serde_json = { workspace = true }
 png = { workspace = true }
+# `texts` reads the interface's strings out of its source.
+proc-macro2 = { workspace = true }
+syn = { workspace = true }
