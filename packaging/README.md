@@ -31,9 +31,10 @@ there is a Developer ID certificate. Notarising is not done.
 - The icon inside `repixel.exe` comes from [apps/repixel/build.rs](../apps/repixel/build.rs), and the icon file from
   `cargo xtask ico`.
 
-The installers are previews: built and test-installed on GitHub's Windows machines, and run on one PC with a
-graphics card, an NVIDIA RTX 3070, where every model ran, Fine detail included
-([docs/hardware-support.md](../docs/hardware-support.md)). The ARM64 build has not run on ARM hardware yet.
+The installers are built and test-installed on GitHub's Windows machines, and have run on a PC with a graphics card, an
+NVIDIA RTX 3070, where every model ran, Fine detail included
+([docs/hardware-support.md](../docs/hardware-support.md)). The ARM64 build has only been tested on GitHub's ARM machines,
+which have no graphics card.
 
 ## Linux
 
@@ -49,8 +50,8 @@ graphics card, an NVIDIA RTX 3070, where every model ran, Fine detail included
   unpacks the `.tar.gz` and runs it. CI runs it on every package it builds.
 - The app's id on Linux is `io.github.juansebsol.repixel`, the Mac app's bundle id. The window tells the desktop it is
   `repixel` (its settings' name), which the menu entry names as `StartupWMClass`.
-- A preview: the window has run on one desktop, KDE on Wayland, and of the models only Fine detail has been measured on
-  Linux, in community tests ([hardware-support.md](../docs/hardware-support.md#fine-detail-on-linux)). A Flatpak comes later ([plan](../docs/design/windows-linux.md)).
+- Tested: the window on KDE on Wayland; Photo, Fine detail, Remove dust and scratches and Colorize on an NVIDIA card with
+  Ubuntu 24.04 ([hardware-support.md](../docs/hardware-support.md#fine-detail-on-linux)). A Flatpak comes later ([plan](../docs/design/windows-linux.md)).
 
 ## Releasing
 

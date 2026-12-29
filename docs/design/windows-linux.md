@@ -19,12 +19,13 @@ Measuring cards is not done. Windows has been released since 0.2.0.
 **Linux packages (2026-12-11).** Step 4 for Linux: [packaging/linux/](../../packaging/README.md) makes a `.tar.gz`, a
 `.deb` and an `.rpm` for x86_64 and aarch64 on Ubuntu 22.04, and [packages.yml](../../.github/workflows/packages.yml)
 installs the `.deb` with apt and the `.rpm` on Fedora, runs them and removes them, and puts them in the release draft
-with the Windows files. The window has run on one desktop, KDE on Wayland (issue #7); the models have not been
-measured on Linux.
+with the Windows files. The window has run on one desktop, KDE on Wayland (issue #7); the models had not been
+measured on Linux then. Fine detail, Remove dust and scratches and Colorize are offered there since 2026-12-28 and have run
+on an NVIDIA card ([measurements](../hardware-support.md#nvidia-tesla-t4-2026-12-29)).
 
 **Fine detail on Windows (2026-12-09).** Offered on a Windows PC whose graphics card has at least 8 GB of its own
 memory and which has at least 16 GB of memory; refused on other PCs with a sentence saying what is missing, and on
-Linux, where it has not been tested. Tested on one card, an NVIDIA RTX 3070 (8 GB)
+Linux, where it had not been tested then. Tested on one card, an NVIDIA RTX 3070 (8 GB)
 ([progress note](../progress/2026-12-09-fine-detail-on-pcs.md)). Since 2026-12-11 a card with 4 GB of its own is
 enough: the transformer goes to the card a block at a time and the VAE makes its large layers in strips
 ([progress note](../progress/2026-12-11-fine-detail-4gb-card.md)); no 4 GB card has been tried yet.
