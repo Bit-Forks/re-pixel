@@ -142,7 +142,7 @@ struct SettingsArgs {
     /// graphics card), art (drawings, anime, cartoons), text (screenshots and scans, 2× per pass; needs a
     /// graphics card) or fine-detail (a generative model that draws new detail at 1×, 2× or 4×; the slowest by
     /// far, about 40 s a 1024-px tile on an M4 and 45 s on an RTX 3070, longer on smaller cards; a Mac with 16 GB
-    /// of memory, or a Windows PC with 16 GB and a graphics card with 4 GB of its own: `models download fine-detail`;
+    /// of memory, or a Windows or Linux PC with 16 GB and a graphics card with 4 GB of its own: `models download fine-detail`;
     /// a PC with 8 GB runs its light version: `models download fine-detail-light`) [default: general].
     #[arg(long, value_enum)]
     model: Option<ModelArg>,
@@ -267,7 +267,7 @@ enum ModelsCmd {
         /// Accept the model's terms (shown by `repixel-cli models terms`).
         #[arg(long)]
         accept_terms: bool,
-        /// Fine detail or the dust and color model on a Windows PC whose graphics card's memory cannot be read: you say the card
+        /// Fine detail or the dust and color model on a PC whose graphics card's memory cannot be read: you say the card
         /// has at least 4 GB of its own, and install and run them on it at your own risk. Remembered for that card.
         #[arg(long)]
         accept_unread_card: bool,
@@ -329,19 +329,19 @@ enum DownloadArg {
     /// The compression-repair model (1xDeJPG RealPLKSR by Philip Hofmann, CC-BY-4.0; needs a graphics card).
     Compression,
     /// The model that removes dust and scratches, and colorizes (FLUX.2 [klein] 4B in 4 bits by Black Forest Labs,
-    /// Apache-2.0): about 2.6 GB; a Mac with Apple silicon and 16 GB of memory, or a Windows PC with 16 GB of memory and a
-    /// graphics card with 4 GB of its own. `colorize` names the same download.
+    /// Apache-2.0): about 2.6 GB; a Mac with Apple silicon and 16 GB of memory, or a Windows or Linux PC with 16 GB of
+    /// memory and a graphics card with 4 GB of its own. `colorize` names the same download.
     #[value(alias = "colorize")]
     Dust,
     /// The face restorer (GFPGAN v1.4) and its face finder (YuNet).
     Faces,
     /// The fine-detail model (Kandinsky ImageSR 2.0 by Kandinsky Lab, MIT; its VAE Apache-2.0): about 8.1 GB fetched,
-    /// converted to 4.2 GB kept; a Mac with Apple silicon and 16 GB of memory, or a Windows PC with 16 GB of memory and
-    /// a graphics card with 4 GB of its own.
+    /// converted to 4.2 GB kept; a Mac with Apple silicon and 16 GB of memory, or a Windows or Linux PC with 16 GB
+    /// of memory and a graphics card with 4 GB of its own.
     FineDetail,
     /// The fine-detail model's light version (Kandinsky ImageSR 2.0 Flash by Kandinsky Lab, MIT; its VAE Apache-2.0): about
-    /// 4.2 GB fetched, converted to 2.2 GB kept; a Mac with Apple silicon and 16 GB of memory, or a Windows PC with 8 GB of
-    /// memory and a graphics card with 4 GB of its own.
+    /// 4.2 GB fetched, converted to 2.2 GB kept; a Mac with Apple silicon and 16 GB of memory, or a Windows or Linux PC with
+    /// 8 GB of memory and a graphics card with 4 GB of its own.
     FineDetailLight,
 }
 
@@ -491,8 +491,29 @@ enum Format {
     Jpeg,
 }
 
+/// Writes what RePixel's own crates log as an error to standard error: the technical side of a failure whose message is
+/// kept plain, which the desktop app has in its log file.
+struct Details;
+
+impl log::Log for Details {
+    fn enabled(&self, about: &log::Metadata<'_>) -> bool {
+        about.level() == log::Level::Error && about.target().starts_with("repixel")
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) {
+            eprintln!("repixel-cli: {}", record.args());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if log::set_logger(&Details).is_ok() {
+        log::set_max_level(log::LevelFilter::Error);
+    }
     let services = match services(cli.ai_store.as_deref()) {
         Ok(s) => s,
         Err(e) => {
@@ -875,11 +896,7 @@ fn text(outcome: &repixel_engine::Outcome) -> String {
             }
             let mut line = format!("{}: {} at {scale}x in {}", model.label().to_lowercase(), plural(*tiles, "tile"), plural(*passes, "pass"));
             if let (Some(total), Some(tile)) = (seconds, seconds_per_tile) {
-                let how = match (*measured, cfg!(target_os = "macos")) {
-                    (true, _) => "measured on this computer",
-                    (false, true) => "typical on an Apple M4; measured after the first run",
-                    (false, false) => "typical on an RTX 3070; measured after the first run",
-                };
+                let how = if *measured { "measured on this computer".to_owned() } else { format!("typical on {TIMED_ON}; measured after the first run") };
                 line.push_str(&format!("; about {} ({} a tile, {how}", duration(*total), duration(*tile)));
                 if *setup_seconds > 0.0 {
                     line.push_str(&format!(", and about {} to prepare the model first", duration(*setup_seconds)));
@@ -1109,6 +1126,15 @@ fn availability(a: &repixel_engine::Availability) -> String {
 }
 
 /// One line about a job: id, kind, image, state, and what an export wrote.
+/// The computer whose times are given for a model that has not run on this one yet.
+const TIMED_ON: &str = if cfg!(target_os = "macos") {
+    "an Apple M4"
+} else if cfg!(target_os = "linux") {
+    "an RTX 3090 with Linux"
+} else {
+    "an RTX 3070"
+};
+
 /// What installing a large model needs, what this computer has, and how long the model typically takes.
 fn describe_needs(needs: &repixel_engine::Needs) -> Vec<String> {
     let gb = |bytes: u64| format!("{:.1} GB", bytes as f64 / 1e9);
@@ -1124,6 +1150,7 @@ fn describe_needs(needs: &repixel_engine::Needs) -> Vec<String> {
             let whole = |bytes: u64| bytes.saturating_add(512 << 20) >> 30;
             let card = match (&needs.card, needs.card_memory_here) {
                 (Some(name), Some(m)) => format!(" ({name} has {} GB)", whole(m)),
+                (Some(name), None) if needs.card_shares_memory => format!(" ({name} has none: it shares this PC's memory)"),
                 (Some(name), None) => format!(" (how much {name} has could not be read)"),
                 (None, _) => " (no graphics card answered)".to_owned(),
             };
@@ -1149,8 +1176,7 @@ fn describe_needs(needs: &repixel_engine::Needs) -> Vec<String> {
         }
     };
     if let Some(tile) = needs.seconds_per_tile {
-        let on = if cfg!(target_os = "macos") { "an Apple M4" } else { "an RTX 3070" };
-        let mut line = format!("typically about {} a tile on {on}", duration(tile));
+        let mut line = format!("typically about {} a tile on {TIMED_ON}", duration(tile));
         if let Some(setup) = needs.setup_seconds {
             line.push_str(&format!(", and about {} to prepare the model on its first run after each start", duration(setup)));
         }

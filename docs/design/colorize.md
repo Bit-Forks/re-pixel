@@ -83,5 +83,5 @@ or gray. DeOldify (MIT) gave even but weak colors.
 - The model sees 768 pixels a side, so a small thing can take the color beside it: in a scan of a family, one child's hand
   took the color of the clothes.
 - Its quality has been measured on a Mac only. On Windows it has run on one card, an NVIDIA RTX 3070 (8 GB): 180–219 s for
-  a 1067 × 1600 picture, loading included.
+  a 1067 × 1600 picture, loading included. It has not been tested on Linux.
 - Results are 8 bits a channel, as all of RePixel's are.

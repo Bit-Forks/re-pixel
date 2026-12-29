@@ -63,11 +63,17 @@ pub struct Engine {
 
 /// What the fine-detail model takes before anything is measured here, in seconds: a tile, sustained, and what the first
 /// tile after the app starts adds. On a Mac as a base Apple M4 takes them (docs/design/kandinsky-imagesr.md, steps 1
-/// and 2); on a PC as an RTX 3070 takes them, the model taking turns on its card: 44–47 s a tile, and 124 s for the
-/// first, loading included (docs/progress/2026-12-09-fine-detail-on-pcs.md). The light version is given the same: on an
+/// and 2); on Windows as an RTX 3070 takes them, the model taking turns on its card: 44–47 s a tile, and 124 s for the
+/// first, loading included (docs/progress/2026-12-09-fine-detail-on-pcs.md); on Linux as an RTX 3090 took them on
+/// 2026-12-12: 56–58 s a tile, and 97 s for the first (docs/hardware-support.md, Linux). The light version is given the same: on an
 /// Apple M5 Pro its tiles took a little less, and neither an M4 nor an RTX 3070 has been timed with it.
-const FINE_DETAIL_TILE_SECONDS: f32 = if cfg!(target_os = "macos") { 40.0 } else { 45.0 };
-const FINE_DETAIL_SETUP_SECONDS: f32 = if cfg!(target_os = "macos") { 60.0 } else { 80.0 };
+const FINE_DETAIL_TYPICAL: Timing = if cfg!(target_os = "macos") {
+    Timing { setup: 60.0, tile: 40.0 }
+} else if cfg!(target_os = "linux") {
+    Timing { setup: 40.0, tile: 57.0 }
+} else {
+    Timing { setup: 80.0, tile: 45.0 }
+};
 
 impl Engine {
     /// An engine with an empty queue and default settings.
@@ -659,7 +665,7 @@ impl Engine {
     fn expected(&self, model: UpscaleModel) -> Option<Timing> {
         match self.timings.get(&model) {
             Some(measured) => Some(Timing { setup: 0.0, tile: measured.tile }),
-            None => model.is_fine_detail().then_some(Timing { setup: FINE_DETAIL_SETUP_SECONDS, tile: FINE_DETAIL_TILE_SECONDS }),
+            None => model.is_fine_detail().then_some(FINE_DETAIL_TYPICAL),
         }
     }
 
@@ -679,7 +685,7 @@ impl Engine {
         }
         .map_err(not_ready)?;
         let fine_detail = model.fine_detail_version();
-        let typical = fine_detail.map(|_| Timing { setup: FINE_DETAIL_SETUP_SECONDS, tile: FINE_DETAIL_TILE_SECONDS });
+        let typical = fine_detail.map(|_| FINE_DETAIL_TYPICAL);
         let needs = room.map(|room| Needs {
             disk: room.disk,
             disk_free: room.disk_free,
@@ -690,6 +696,7 @@ impl Engine {
             recommended: fine_detail.map(|v| v == repixel_inference::recommended_fine_detail()),
             card_memory: room.card_memory,
             card_memory_here: room.card_here.as_ref().and_then(|c| c.memory),
+            card_shares_memory: room.card_here.as_ref().is_some_and(|c| c.shares_memory),
             unread_card: room.unread_card.map(|u| match u {
                 repixel_inference::UnreadCard::MayAccept => UnreadCard::MayAccept,
                 repixel_inference::UnreadCard::Accepted => UnreadCard::Accepted,

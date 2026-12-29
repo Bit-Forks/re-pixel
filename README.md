@@ -113,7 +113,7 @@ System Settings → Privacy & Security → Open Anyway. On Windows, choose More 
 |---|---|---|
 | **macOS** | Apple silicon | Apple silicon and 16 GB of RAM |
 | **Windows** | A graphics card for most models; General and Art run without one | A graphics card with 4 GB of VRAM, and 16 GB of RAM (8 GB for Fine detail's light version) |
-| **Linux** (preview) | Available; not yet measured | Not yet available. Fine detail was verified in a community test on an AMD Radeon RX 7900 XT |
+| **Linux** (preview) | As on Windows; not yet measured | As on Windows. Fine detail has run in community tests; the other two have not been tested yet |
 
 Fine detail also needs disk space: an 8.1 GB download, about 13 GB free while it installs, and 4.2 GB kept after. Its light
 version downloads 4.2 GB, needs about 7 GB free while it installs, and keeps 2.2 GB. The light version has not been tested on a
@@ -134,6 +134,7 @@ what is missing.
 | Windows 10, NVIDIA RTX 3070 (8 GB of VRAM) | Colorize | 1067 × 1600 in 3 to 3.6 minutes, loading the model included |
 | Linux, KDE on Wayland | The app | Runs; models not measured yet |
 | Linux, AMD Radeon RX 7900 XT (community test) | Fine detail | 410 × 531 → 1640 × 2124 (4×) in 429 s |
+| Linux, NVIDIA RTX 3090 (community test) | Fine detail | 56–58 s per 1024-px tile, 97 s for the first, with the code of 2026-12-12 |
 
 Full measurements and notes: [docs/hardware-support.md](docs/hardware-support.md). How the speed changes from release to
 release: [docs/speed.md](docs/speed.md).

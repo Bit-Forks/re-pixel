@@ -1,5 +1,6 @@
 //! The runner on the Craft AI engine contract: `ModelRunner` describes and loads, `LoadedModel` runs one tile.
 
+use crate::card_memory;
 use crate::config::{self, Config, DEFAULT_CREATIVITY, LATENT_CHANNELS, MAX_CREATIVITY};
 use crate::device::device;
 use crate::resize::bicubic;
@@ -56,17 +57,32 @@ pub(crate) fn read<const D: usize>(x: BurnTensor<D>, what: &str) -> Result<Vec<f
 /// error a person can read. `doing` says what it was ("encoding the tile").
 pub(crate) fn on_card<T>(device: &BurnDevice, doing: &str, work: impl FnOnce() -> Result<T, Fault>) -> Result<T, AiError> {
     match guarded(work) {
-        Some(Ok(done)) => Ok(done),
+        Some(Ok(done)) => {
+            card_memory::worked();
+            Ok(done)
+        }
         Some(Err(Fault::Cancelled)) => Err(AiError::cancelled()),
-        Some(Err(Fault::Failed(why))) if !lost(device) => Err(AiError::new(ErrorKind::Provider, format!("The graphics card could not finish the tile: {why}"))),
-        _ => Err(card_failed(device, doing)),
+        Some(Err(Fault::Failed(why))) => {
+            let lost = lost(device);
+            Err(match card_memory::failure(lost, doing, Some(&why)) {
+                Some(full) => full,
+                None if lost => card_lost(),
+                None => AiError::new(ErrorKind::Provider, format!("The graphics card could not finish the tile: {why}")),
+            })
+        }
+        None => Err(card_failed(device, doing)),
     }
 }
 
-/// Said when the GPU layer fails while `doing` something: that it can be tried again, or, where the card is lost, that
-/// it cannot.
+/// Said when the GPU layer fails while `doing` something: that the card may be out of memory, that it can be tried again,
+/// or, where the card is lost, that it cannot.
 pub(crate) fn card_failed(device: &BurnDevice, doing: &str) -> AiError {
-    if lost(device) { card_lost() } else { AiError::new(ErrorKind::Provider, format!("The graphics card stopped while {doing}. Try again.")) }
+    let lost = lost(device);
+    match card_memory::failure(lost, doing, None) {
+        Some(full) => full,
+        None if lost => card_lost(),
+        None => AiError::new(ErrorKind::Provider, format!("The graphics card stopped while {doing}. Try again.")),
+    }
 }
 
 /// Whether `device`, which answered before, is lost: Windows resets a card that does not let other work in within
@@ -84,8 +100,12 @@ fn card_lost() -> AiError {
     )
 }
 
-/// Said when a model is loaded and no card answers: this computer has none, or it has been lost since it answered.
+/// Said when a model is loaded and no card answers: it has no memory left for the question, this computer has none, or it
+/// has been lost since it answered.
 pub(crate) fn no_card() -> AiError {
+    if card_memory::refused() {
+        return card_failed(&device(), "loading the model");
+    }
     if ANSWERED.load(Ordering::Relaxed) { card_lost() } else { AiError::unsupported("No graphics card answered, so this model cannot run here.") }
 }
 
@@ -157,6 +177,9 @@ pub struct GraphicsCard {
     pub name: String,
     /// Its PCI vendor and device ids, where its graphics route reports them.
     pub pci: Option<(u32, u32)>,
+    /// Where it sits on the PCI bus ("0000:01:00.0"), which tells two cards of the same make apart; `None` where its
+    /// graphics route does not say (only Vulkan does).
+    pub address: Option<String>,
 }
 
 /// The graphics card Burn's work runs on here, or `None` where no card answers (no card, or only a software one).
@@ -166,13 +189,19 @@ pub fn graphics_card() -> Option<GraphicsCard> {
         .executes(|| {
             guarded(|| {
                 let identity = device().identity()?;
-                let vendor = identity.physical.as_ref()?.vendor.map(|v| v.id());
+                let physical = identity.physical.as_ref()?;
+                let (vendor, address) = (physical.vendor.map(|v| v.id()), physical.pci_address.map(|a| a.to_string()));
                 // cubecl names a wgpu card's measurements by its PCI ids; the vendor must agree with the one it reports.
                 let pci = pci_ids(&identity.fingerprint).filter(|(v, _)| vendor == Some(*v));
-                Some(GraphicsCard { name: identity.name, pci })
+                Some(GraphicsCard { name: identity.name, pci, address })
             })
         })
         .flatten()
+}
+
+/// Whether the card Burn's work runs on is built into the processor and works in the computer's memory. Opens no card.
+pub fn graphics_card_is_integrated() -> bool {
+    guarded(crate::device::is_integrated).unwrap_or(false)
 }
 
 /// The PCI vendor and device ids in cubecl's fingerprint of a wgpu card, `spirv_{vendor}_{device}` in decimal.
@@ -352,7 +381,8 @@ impl From<LoadError> for AiError {
     fn from(e: LoadError) -> AiError {
         match e {
             LoadError::Weights(w) => not_this_model(&w),
-            LoadError::Card(why) => AiError::unsupported(format!("The graphics card could not take the model: {why}")),
+            LoadError::Card(why) => card_memory::failure(false, "loading the model", Some(&why))
+                .unwrap_or_else(|| AiError::unsupported(format!("The graphics card could not take the model: {why}"))),
         }
     }
 }
@@ -397,6 +427,7 @@ impl LoadedDiffusion {
         if engine == TransformerEngine::Candle && !cfg!(target_os = "macos") {
             return Err(AiError::unsupported("Candle reaches only a Mac's graphics card; elsewhere this model runs on Burn."));
         }
+        card_memory::watch();
         let candle = match engine {
             TransformerEngine::Candle => Some(candle_core::Device::new_metal(0).map_err(|_| no_card())?),
             TransformerEngine::Burn => None,

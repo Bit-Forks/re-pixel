@@ -21,9 +21,9 @@ memory, or 8 GB for its [light version](#fine-details-light-version-2026-12-26) 
 Linux (a preview since 0.3.0) the window has run from source on one desktop, KDE on Wayland
 ([issue 7](https://github.com/juansebsol/re-pixel/issues/7)), and the packages are installed and their CLI run on
 GitHub's Ubuntu and Fedora machines, x86_64 and aarch64, which have no graphics card
-([progress](progress/2026-12-11-linux-packages.md)). Fine detail is refused there before anything is downloaded. In
-a community test with that check removed, it ran on an AMD Radeon RX 7900 XT: a 410 × 531 image enlarged 4× to
-1640 × 2124 in 429.4 s, without errors (reported 2026-12-15). No other model has been measured there.
+([progress](progress/2026-12-11-linux-packages.md)). Fine detail, Remove dust and scratches and Colorize are offered
+there since 2026-12-28 with the requirements of Windows ([below](#fine-detail-on-linux)). No other model has been
+measured there.
 
 RePixel keeps two questions apart: what draws the window (the framework's wgpu renderer) and what runs a model
 (a Craft AI engine). A GPU that wgpu can draw on is not proof that an engine can run a given network on it. On
@@ -36,8 +36,8 @@ Desired targets:
 | Platform | Inference goal | Upstream engine facts (2026-11-24) |
 |---|---|---|
 | macOS Apple Silicon | Metal | **verified**: Burn on wgpu with Metal shaders (preferred); Candle Metal with the CPU (fallback) |
-| Windows / Linux NVIDIA | CUDA or wgpu | Windows, one RTX 3070 (2026-12-09): Photo, Web photo, Text, Compression repair, Faces and Fine detail ran through Burn on Vulkan (Fine detail measured below, the others not benchmarked); General and Art run on the processor there. Linux: no model run on a graphics card yet. No CUDA build in any Craft engine |
-| Windows / Linux AMD, Intel | wgpu | RePixel's Burn route builds for wgpu (Vulkan/DX12) but has not run there |
+| Windows / Linux NVIDIA | CUDA or wgpu | Windows, one RTX 3070 (2026-12-09): Photo, Web photo, Text, Compression repair, Faces and Fine detail ran through Burn on Vulkan (Fine detail measured below, the others not benchmarked); General and Art run on the processor there. Linux: Fine detail in a community test on an RTX 3090 ([below](#fine-detail-on-linux)). No CUDA build in any Craft engine |
+| Windows / Linux AMD, Intel | wgpu | Fine detail in a community test on Linux with an AMD Radeon RX 7900 XT ([below](#fine-detail-on-linux)); nothing has run on an Intel card or on Windows with an AMD card |
 | Any | CPU baseline | Candle CPU (RePixel's runner, alone when there is no GPU; verified on macOS only); rten (SIMD), Burn ndarray |
 | FreeBSD | CPU | not built |
 
@@ -170,6 +170,39 @@ Auto shrank the crop to its real detail and ran a small first pass; since 2026-1
 - **The strips cost no time here.** Tiles took as long as before.
 - **Tried on this one card only.** No real card with 4 GB has been tried. The simulated card still ran at the
   RTX 3070's speed, and cards with 4 GB are older and slower.
+
+## Fine detail on Linux
+
+Fine detail, Remove dust and scratches and Colorize are offered on Linux since 2026-12-28, on the same route as on Windows
+(Burn over Vulkan, taking turns on the card) and with the same requirements: a graphics card with at least 4 GB of its
+own memory, and 16 GB of memory in the PC, or 8 GB for Fine detail's light version.
+
+**How the card's memory is read.** The card is the one the models run on, found by its place on the PCI bus, so a second
+card of the same model is not mistaken for it.
+
+| Card | Where its memory is read |
+|---|---|
+| AMD | `/sys/bus/pci/devices/<place>/mem_info_vram_total`, from the `amdgpu` driver |
+| NVIDIA | `nvidia-smi`, which comes with NVIDIA's driver |
+| Others (Intel, NVIDIA with the `nouveau` driver) | Not read: the person confirms that the card has at least 4 GB and accepts the risk |
+
+Graphics built into the processor share the PC's memory. They are refused with that reason, unless the PC sets aside 4 GB
+or more for them.
+
+**Community tests**, both with the refusal removed by the tester and with code from before the light version and the
+shorter pieces of work:
+
+| Card | Picture | Time |
+|---|---|---|
+| NVIDIA RTX 3090 (24 GB), driver 620.85.02, CachyOS, KDE on Wayland (teepean, 2026-12-12) | a 512-px crop at 4×, 10 tiles | 611 s: 97 s for the first tile, 56–58 s for each further one |
+| AMD Radeon RX 7900 XT (reported 2026-12-15) | 410 × 531 → 1640 × 2124 (4×) | 429 s |
+
+The RTX 3090 held 8.1 GB of the card at peak. That was measured before the transformer went to the card a block at a time
+([4 GB](#fine-detail-on-a-4-gb-card-2026-12-11)) and no longer applies. RePixel's time estimate on Linux comes from this
+test until there are newer figures.
+
+**Not tested on Linux:** Remove dust and scratches, Colorize, Fine detail's light version, a card with 4–8 GB, an Intel card,
+and a PC with two cards.
 
 ## Fine detail's light version (2026-12-26)
 

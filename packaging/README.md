@@ -49,8 +49,8 @@ graphics card, an NVIDIA RTX 3070, where every model ran, Fine detail included
   unpacks the `.tar.gz` and runs it. CI runs it on every package it builds.
 - The app's id on Linux is `io.github.juansebsol.repixel`, the Mac app's bundle id. The window tells the desktop it is
   `repixel` (its settings' name), which the menu entry names as `StartupWMClass`.
-- A preview: the window has run on one desktop, KDE on Wayland, and the models have not been measured on Linux. A
-  Flatpak comes later ([plan](../docs/design/windows-linux.md)).
+- A preview: the window has run on one desktop, KDE on Wayland, and of the models only Fine detail has been measured on
+  Linux, in community tests ([hardware-support.md](../docs/hardware-support.md#fine-detail-on-linux)). A Flatpak comes later ([plan](../docs/design/windows-linux.md)).
 
 ## Releasing
 

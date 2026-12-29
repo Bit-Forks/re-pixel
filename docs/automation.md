@@ -171,7 +171,8 @@ Engine commands for enhancement:
   must be accepted (`{"result":"terms","files":[…],"bytes":…}`). For `fine_detail` and `dust` it adds `needs`: the free
   disk the install needs while it converts (`disk`), what is free (`disk_free`) on the disk of the models folder
   (`folder`), the memory it needs (`memory`)
-  and this computer's (`memory_here`), why it cannot be installed here when it cannot (`refusal`, which the download
+  and this computer's (`memory_here`), on a PC the graphics card (`card`), the memory of its own it needs (`card_memory`)
+  and has (`card_memory_here`) or that it shares the PC's (`card_shares_memory`), why it cannot be installed here when it cannot (`refusal`, which the download
   is refused with), and a tile's typical time on an Apple M4 with the preparing its first run adds
   (`seconds_per_tile`, `setup_seconds`). For every model it gives `facts`, what the model is: `name`,
   `maker`, `parameters`, its `decoder` (`name`, `maker`, `parameters`), the `precision` RePixel keeps its weights in

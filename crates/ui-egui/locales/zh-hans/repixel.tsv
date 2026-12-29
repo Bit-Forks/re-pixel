@@ -576,7 +576,6 @@
 	{card} has {card_here} GB, and this PC has {here} of memory	{card} 有 {card_here} GB，这台电脑有 {here} 内存
 	this PC has {here} of memory	这台电脑有 {here} 内存
 	{card} has {here} GB	{card} 有 {here} GB
-	{what} runs on a Mac and on Windows PCs for now. On Linux it comes once it has been tested there.	{what}目前可在 Mac 和 Windows 电脑上运行。在 Linux 上完成测试后会提供支持。
 	Installing the model needs about {wanted} free on the disk that holds the models; {here} is free.	安装此模型需要模型所在磁盘有约 {wanted} 可用空间；目前可用 {here}。
 	RePixel cannot read how much memory {card} has of its own (VRAM), and {what} needs at least {wanted} GB of it. If the card has that much, the model can be installed and run anyway, at your own risk.	RePixel 无法读取 {card} 的独立显存（VRAM）容量，而{what}至少需要 {wanted} GB。如果显卡确有这么多显存，你可以自行承担风险，继续安装并运行此模型。
 	The models folder chosen for downloads is not there now (is its drive connected?). Connect it, or choose another models folder.	所选的模型下载文件夹目前不存在（它所在的磁盘是否已连接？）。请连接磁盘，或选择其他模型文件夹。
