@@ -9,4 +9,4 @@ Terminal=false
 Categories=Graphics;RasterGraphics;Photography;
 Keywords=upscale;upscaler;enlarge;enhance;restore;super-resolution;photo;AI;
 StartupWMClass=repixel
-MimeType=image/png;image/jpeg;image/webp;image/tiff;
+MimeType=image/png;image/jpeg;image/webp;image/tiff;image/heic;image/heif;

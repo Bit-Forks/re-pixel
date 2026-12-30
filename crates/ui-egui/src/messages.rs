@@ -35,6 +35,8 @@ const MESSAGES: &[&str] = &[
     "the file could not be read: {reason}",
     "the file is {bytes} bytes; RePixel opens files up to {max} bytes",
     "{format} files are not supported yet",
+    "this kind of HEIC file cannot be opened yet: {reason}",
+    "the HEIC file is damaged, incomplete or stored in an unusual way: {reason}",
     "no transform from the embedded profile to sRGB ({reason})",
     "the colour conversion failed ({reason})",
     "the embedded colour profile could not be read ({reason})",

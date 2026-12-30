@@ -2,6 +2,7 @@
 
 use crate::color::{self, ColorHandling};
 use crate::error::ImportError;
+use crate::heic;
 use crate::limits::ImportLimits;
 use craft::image_codecs::{self as codecs, DecodeOptions, Format, RasterColorType};
 use repixel_core::{Dimensions, Orientation, Region, Straighten};
@@ -9,7 +10,7 @@ use std::io::Read;
 use std::path::Path;
 
 /// How much of a file a header probe reads first. Headers of PNG, JPEG and WebP sit well inside it; a TIFF
-/// whose directory is further in is read whole.
+/// whose directory is further in is read whole, and so is a HEIC photo, whose header is checked against its data.
 const PROBE_PREFIX: u64 = 1 << 20;
 
 /// The source formats RePixel opens. Each is decoded and tested here; the codecs read more formats, which are
@@ -20,6 +21,8 @@ pub enum SourceFormat {
     Jpeg,
     WebP,
     Tiff,
+    /// HEIC and HEIF photos (HEVC-coded HEIF).
+    Heic,
 }
 
 impl SourceFormat {
@@ -29,6 +32,7 @@ impl SourceFormat {
             Format::Jpeg => Ok(SourceFormat::Jpeg),
             Format::WebP => Ok(SourceFormat::WebP),
             Format::Tiff => Ok(SourceFormat::Tiff),
+            Format::Heif => Ok(SourceFormat::Heic),
             other => Err(ImportError::UnsupportedFormat(format!("{other:?}"))),
         }
     }
@@ -39,6 +43,7 @@ impl SourceFormat {
             SourceFormat::Jpeg => Format::Jpeg,
             SourceFormat::WebP => Format::WebP,
             SourceFormat::Tiff => Format::Tiff,
+            SourceFormat::Heic => Format::Heif,
         }
     }
 
@@ -49,6 +54,7 @@ impl SourceFormat {
             SourceFormat::Jpeg => "jpeg",
             SourceFormat::WebP => "webp",
             SourceFormat::Tiff => "tiff",
+            SourceFormat::Heic => "heic",
         }
     }
 }
@@ -56,7 +62,7 @@ impl SourceFormat {
 /// What a header probe learns about a source, without decoding its pixels.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceInfo {
-    /// The upright size (EXIF orientations 5–8 swap the stored width and height).
+    /// The upright size (EXIF orientations 5–8, or a HEIC photo's own rotation, swap the stored width and height).
     pub dimensions: Dimensions,
     /// The format, from the file's signature (not its extension).
     pub format: SourceFormat,
@@ -192,15 +198,17 @@ pub fn probe(path: &Path, limits: &ImportLimits) -> Result<SourceInfo, ImportErr
         whole = read_at_most(path, file_bytes)?;
         &whole
     };
-    let (format, (width, height)) = probe_header(bytes)?;
+    let Header { format, size: (width, height), heic } = probe_header(bytes)?;
     if !limits.admits(width, height) {
         return Err(ImportError::TooLarge { width, height, max_pixels: limits.max_pixels, max_edge: limits.max_edge });
     }
     let dimensions = Dimensions::new(width, height).map_err(|e| ImportError::Decode(e.to_string()))?;
-    let inspection = codecs::inspect_raster(bytes).ok().flatten();
-    let (bits_per_sample, color_model, has_alpha) = match inspection {
-        Some(i) => (Some(i.bits_per_sample), Some(color_name(i.color_type)), alpha_of(i.color_type)),
-        None => (None, None, None),
+    let (bits_per_sample, color_model, has_alpha) = match heic {
+        Some(i) => (Some(i.bit_depth), None, Some(i.has_alpha)),
+        None => match codecs::inspect_raster(bytes) {
+            Ok(Some(i)) => (Some(i.bits_per_sample), Some(color_name(i.color_type)), alpha_of(i.color_type)),
+            _ => (None, None, None),
+        },
     };
     Ok(SourceInfo { dimensions, format, file_bytes, bits_per_sample, color_model, has_alpha })
 }
@@ -209,9 +217,12 @@ pub fn probe(path: &Path, limits: &ImportLimits) -> Result<SourceInfo, ImportErr
 /// embedded profile converted to sRGB, 8 bits per channel.
 pub fn load_display(path: &Path, limits: &ImportLimits) -> Result<DisplayImage, ImportError> {
     let bytes = read_whole(path, limits)?;
-    let (format, (width, height)) = probe_header(&bytes)?;
+    let Header { format, size: (width, height), .. } = probe_header(&bytes)?;
     if !limits.admits(width, height) {
         return Err(ImportError::TooLarge { width, height, max_pixels: limits.max_pixels, max_edge: limits.max_edge });
+    }
+    if format == SourceFormat::Heic {
+        return heic::decode(&bytes, limits);
     }
     let options = DecodeOptions { limits: limits.codec(), ..DecodeOptions::default() };
     let image = codecs::decode_as_with(format.codec(), &bytes, &options).map_err(ImportError::from_codec)?;
@@ -230,12 +241,24 @@ pub(crate) fn any_translucent(rgba: &[u8]) -> bool {
     pixels.iter().any(|p| p[3] < 255)
 }
 
-/// The format and upright size from a header, for the formats RePixel opens.
-fn probe_header(bytes: &[u8]) -> Result<(SourceFormat, (u32, u32)), ImportError> {
+/// What a header says of a file in a format RePixel opens.
+struct Header {
+    format: SourceFormat,
+    /// The upright size.
+    size: (u32, u32),
+    /// The rest of a HEIC file's header.
+    heic: Option<craft::heif::Info>,
+}
+
+fn probe_header(bytes: &[u8]) -> Result<Header, ImportError> {
     let format = codecs::detect(bytes).ok_or(ImportError::UnknownFormat)?;
     let format = SourceFormat::from_codec(format)?;
+    if format == SourceFormat::Heic {
+        let info = heic::header(bytes)?;
+        return Ok(Header { format, size: (info.width, info.height), heic: Some(info) });
+    }
     let size = codecs::probe_size(bytes).map_err(ImportError::from_codec)?;
-    Ok((format, size))
+    Ok(Header { format, size, heic: None })
 }
 
 fn file_len(path: &Path, limits: &ImportLimits) -> Result<u64, ImportError> {

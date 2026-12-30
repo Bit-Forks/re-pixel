@@ -12,7 +12,7 @@ workspace crate missing from the table in `xtask/src/layers.rs` fails the check.
 | Layer | Crate | Holds | Status |
 |---|---|---|---|
 | L0 | `repixel-core` | Ids, validated `Dimensions`, `ScaleRequest`/`ScalePlan` (native AI scale vs. conventional resampling), comparison modes, export settings, job states | built |
-| L1 | `repixel-image-io` | Import/export over craft-image-codecs, craft-cms and craft-atomic: bounded reads, header probes, upright decode, sRGB display buffers, thumbnails, never-overwrite exports | built |
+| L1 | `repixel-image-io` | Import/export over craft-image-codecs, craft-heif, craft-cms and craft-atomic: bounded reads, header probes, upright decode, sRGB display buffers, thumbnails, never-overwrite exports | built |
 | L1 | `repixel-tiling` | Overlapped tile plans, extraction and exact reassembly at a model's scale; blended tiles (a linear fade, or, for a model that takes one tile size, quarter-overlapping windows with a Hann blend kept at full weight on the picture's border and edge padding for small pictures); model-independent, for upstream extraction | built |
 | L1 | `repixel-upscale-burn` | The same network on Burn (graphics card through wgpu, Metal shaders on macOS) as a second `craft-ai-engine` runner, the web-photo, text and compression-repair models (RealPLKSR), the photo model (DAT, a transformer), Real-ESRGAN's RRDBNet and the face restorer (GFPGAN); for upstream extraction | built |
 | L1 | `repixel-faces` | Faces for a face restorer: found with LightCraft's YuNet detector, cut out square by FFHQ's crop rule, put back with a soft edge and a strength; model-independent, for upstream extraction | built |
@@ -65,7 +65,7 @@ their images.
 
 ## Image-processing flow (built for one model)
 
-1. **Import** (L1): sniff the signature, decode through craft-image-codecs, read orientation, ICC and metadata,
+1. **Import** (L1): sniff the signature, decode through craft-image-codecs (HEIC: craft-heif), read orientation, ICC and metadata,
    check `Dimensions` limits (`MAX_EDGE` 65 535, `MAX_PIXELS` 1 Gpx), keep the original untouched.
 2. **Plan** (L0/L3): `ScalePlan` splits the request into the model's native factor and a conventional resample
    (`None`/`Down`/`Up`/`Mixed`), so a 6× request on a 4× model is shown as "4× AI + 1.5× resampling".

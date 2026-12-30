@@ -31,6 +31,7 @@ the pin, not yet added), **future** (later phases or optional), **unavailable** 
 | `craft-host` (`JobQueue`, `ThreadJobs`, `Host`) | craft-libs | MIT OR Apache-2.0 | always on | Background decoding, host services | transitive | **in use** |
 | `craft-metadata` | craft-libs | MIT OR Apache-2.0 | facade `metadata` | Finds a source's EXIF block, for exports that keep it | facade (image-io) | **in use** |
 | `craft-tiff` | craft-libs | MIT OR Apache-2.0 | facade `tiff` | Reads and writes the directories of an EXIF block | facade (image-io) | **in use** |
+| `craft-heif` | craft-libs | MIT OR Apache-2.0 | facade `heif-decode` (tests: `heif-test-support`) | Reads HEIC photos: header, picture, EXIF. Its decoder is `heic-rs` 0.1.4 (pure Rust, no `unsafe`, MIT OR Apache-2.0), pinned exactly there. HEVC, the codec inside these files, is covered by patents in some countries | facade (image-io) | **in use** |
 | `craft-settings` | craft-libs | MIT OR Apache-2.0 | facade `settings` | The settings file, and the folder of named presets | facade (ui-egui, engine) | **in use** |
 | `craft-keymap`, `craft-menu` | craft-libs | MIT OR Apache-2.0 | facade `keymap`, `menu` | Shortcuts, menu bar (Phase 1–2) | — | **planned** |
 | `craft-mcp-server`, `craft-control`, `craft-ai-agents` | craft-libs / craft-ai-integrations | MIT OR Apache-2.0 | — | `repixel-cli mcp`, launcher agents (Phase 6) | — | **future** |

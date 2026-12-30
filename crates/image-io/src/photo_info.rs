@@ -2,7 +2,9 @@
 //! Only listed tags are copied, so a tag RePixel does not know (which may name a person or a place) stays behind.
 
 use crate::ImportLimits;
+use crate::heic;
 use crate::import::read_whole;
+use craft::image_codecs::Format;
 use craft::tiff::{ByteOrder, FieldType, IfdBuilder, Tiff, TiffError, TiffWriter, Value, decode_value, directory_entries, entry_span, tags};
 use repixel_core::Dimensions;
 use std::path::Path;
@@ -69,12 +71,17 @@ pub(crate) fn photo_info(source: &Path, size: Dimensions, location: bool) -> (Op
     let block = if Tiff::sniff(&file).is_some() {
         &file
     } else {
-        match craft::metadata::embedded(&file).exif {
-            Some(exif) => {
+        let exif = match craft::image_codecs::detect(&file) {
+            Some(Format::Heif) => heic::exif(&file),
+            _ => Ok(craft::metadata::embedded(&file).exif),
+        };
+        match exif {
+            Ok(Some(exif)) => {
                 embedded = exif;
                 &embedded
             }
-            None => return (None, None),
+            Ok(None) => return (None, None),
+            Err(_) => return (None, Some("the photo's information could not be read, so it was not kept".to_owned())),
         }
     };
     let (kept, damaged) = rebuild(block, size, location);

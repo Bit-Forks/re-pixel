@@ -2183,7 +2183,7 @@ fn settings(ui: &mut Ui, app: &mut RePixelApp) {
                             let _ = Text::new(color.clone()).show(ui);
                         });
                         for warning in warnings {
-                            let _ = Text::new(warning.clone()).shade(Shade::Muted).show(ui);
+                            let _ = Text::new(tr.message(warning)).shade(Shade::Muted).show(ui);
                         }
                     }
                 }

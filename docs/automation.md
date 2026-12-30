@@ -72,7 +72,7 @@ repixel-cli --json run '{"command":"file.open_folder","args":{"path":"./photos"}
 - `--ai-store FILE` uses an isolated shared AI store instead of the standard per-OS one.
 - Exit codes: 0 success, 1 a command was refused or failed, 2 invalid arguments.
 
-Images open in PNG, JPEG, WebP and TIFF (first page). `file.open` fails as a whole if any file cannot be
+Images open in PNG, JPEG, WebP, TIFF (first page) and HEIC (4:2:0, not HDR). `file.open` fails as a whole if any file cannot be
 opened (exit code 1, the file named, never its path); `file.open_folder` opens the supported images directly in
 the folder and lists the others as `skipped`. The `batch`, `devices` and `benchmark` subcommands of the roadmap are
 added with the code that runs them.

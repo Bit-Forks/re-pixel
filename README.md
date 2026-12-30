@@ -50,7 +50,7 @@ compressed for this example (`samples/sample-compressed.jpg`). These screenshots
 - **Crop, rotate, flip and straighten** before enlarging.
 - **Large images:** processed in seamless tiles in the background, with progress and Stop.
 - **Command line:** `repixel-cli` runs the same engine from a terminal or a script.
-- **Private:** everything runs locally. Opens PNG, JPEG, WebP and TIFF.
+- **Private:** everything runs locally. Opens PNG, JPEG, WebP, TIFF and HEIC (iPhone photos).
 
 ## Models
 
