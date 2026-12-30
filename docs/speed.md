@@ -37,6 +37,7 @@ Newest first. **Before** is RePixel without the change, **after** is with it.
 | Change | Released in | Model | Computer | Before | After | Difference |
 |---|---|---|---|---|---|---|
 | RePixel's own shaders on a Mac ([note](progress/2026-12-29-fine-detail-faster-on-a-mac.md)) | not yet | Fine detail | M5 Pro | 13.0 s | 6.3 s | **6.7 s faster** (52%) |
+| | | Fine detail, light version | M5 Pro | 11.5 s | 5.3 s | **6.2 s faster** (54%) |
 | | | Fine detail | M1 to M4 | not measured | not measured | about 14% faster by a test on the M5 Pro without its matrix units |
 | No leftovers of the pieces on a Mac ([note](progress/2026-12-28-mac-slowdown.md)) | 0.7.0 | Remove dust and scratches | M5 Pro | 17.9 s | 17.0 s | **0.9 s faster** (5%), as in 0.6.0 |
 | | | Colorize | M5 Pro | 17.8 s | 16.8 s | **1.0 s faster** (5%), as in 0.6.0 |

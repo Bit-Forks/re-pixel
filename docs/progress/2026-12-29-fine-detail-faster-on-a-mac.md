@@ -25,11 +25,21 @@ No `unsafe`, and Candle is not patched. `Cargo.toml` names two crates that Candl
 | This change without the matrix units, as on an M1 to M4 | 11.2 s | about 18 s |
 | This change with the old way forced | 13.5 s | |
 
-- **The Mac was slower than usual on this evening:** docs/speed.md has 11.9 s for 0.7.0. The battery was charging, which may
-  be why; that is not tested. Earlier in the evening 0.7.0 took 16.1 s and the experiment 8.3 s, so there too about half the time.
+- **Repeated with the battery almost full:** 12.8 s before, 5.8 to 6.3 s after. docs/speed.md has 11.9 s for 0.7.0, from
+  another day. Earlier in the evening 0.7.0 took 16.1 s and the experiment 8.3 s, so there too about half the time.
 - **Two runs of 0.7.0 and one without the matrix units are left out** (24.7, 14.3 and 19.6 s). Chrome used up to a third of
   the graphics chip in one of them; what used it in the others was not recorded.
 - **Memory** is the same: 9.0 GB at the peak over a picture of 9 tiles, 8.9 GB before over single tiles.
+
+The light version with its real weights, whole tiles, the ways one after another in one program on the same M5 Pro:
+
+| Fine detail, light version | A tile |
+|---|---|
+| The old way forced | 11.1 to 11.9 s |
+| This change | 5.3 to 5.6 s |
+| This change without the matrix units, as on an M1 to M4 | 9.6 s |
+
+One tile of the old way is left out (20.6 s): Chrome used most of the graphics chip.
 
 What each part gave, in the experiment before this change (the transformer alone, a tile, the ways taking turns):
 
@@ -42,22 +52,22 @@ What each part gave, in the experiment before this change (the transformer alone
 | Also the attention on the matrix units | 2.1 s | 1.0 s |
 | Joined steps and fewer waits only, as on an M1 to M4 | 7.2 s | 5.5 s |
 
-The light version was timed with made-up weights of the right shapes, since its file was not on this Mac. This change waits
-every 5 blocks: without the matrix units, 3, 5 and 10 were alike, and Cancel is quicker.
+In this table the light version has made-up weights of the right shapes. This change waits every 5 blocks: without the
+matrix units, 3, 5 and 10 were alike, and Cancel is quicker.
 
 ## The picture
 
 - Against the publisher's four reference tiles (bar 42 dB): 46.7 to 50.3 dB with the matrix units, 46.4 to 50.4 dB with the
   joined steps only.
-- A picture of 9 tiles, before against after: 51.1 dB apart, 0.38 of 255 levels on average, 16 at most.
+- A picture of 9 tiles, before against after: 51.2 dB apart, 0.38 of 255 levels on average, 23 at most.
+- The light version with its real weights, against the publisher's four tiles: 50.2 to 52.5 dB with the matrix units, 50.2 to
+  52.4 dB with the joined steps only. Its tile of the sample photo is 56 to 57 dB from the old way's.
 - Two new tests compare both sets of shaders with Candle's own operations on toy models, for the full and the light version.
   Four mistakes put into the shaders on purpose made them fail.
 
 ## Not checked
 
 - **A real M1, M2, M3 or M4,** and a macOS before 26.2. The times for them come from the M5 with its matrix units left out.
-- **The light version's picture** with its real weights. Its test runs where the file is there
-  (`the_real_light_version_matches_the_publishers_pipeline`).
 
 ## Tried and left out
 
