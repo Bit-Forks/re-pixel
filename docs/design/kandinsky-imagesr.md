@@ -377,7 +377,7 @@ custom operations, without `unsafe` and without a change to Candle.
   and the RMS norm with the rotary positions each take one pass. Candle needs several, with a conversion before and after.
 - **The matrix units**, on an M5 or later with macOS 26.2 or later. These are units in the graphics cores made for matrix
   products (Apple's name: Neural Accelerators), reached through Metal 4's tensor operations. The blocks' linear layers and
-  the attention run on them.
+  the attention run on them, and the whole VAE ([below](#the-vae-on-the-matrix-units)).
 
 How they work:
 
@@ -398,6 +398,27 @@ attention.
 
 The measurements are in the [progress note](../progress/2026-12-29-fine-detail-faster-on-a-mac.md).
 
+### The VAE on the matrix units
+
+Where the transformer runs on the matrix units, the VAE does too (`src/metal/vae.rs`), with the same weights and the same
+layers as Burn's. Burn's VAE is then not loaded. Every other computer keeps it, and so does a Mac whose macOS does not
+compile the shaders, a VAE of other widths, and `REPIXEL_FINE_DETAIL_SHADERS=joined` or `candle`.
+
+- **A convolution is a matrix product.** With a pixel's channels side by side in memory, the pixels under one row of the
+  kernel are one run of numbers. So each row of the kernel is one product, and a convolution of 3 × 3 is three.
+- **In strips of 32 768 output pixels.** One shader prepares what a strip reads (normed, through SiLU, doubled, with zeros
+  around it) and the next makes the convolution.
+- **The encoder splits each value in two.** Its pictures have to be f32: with f16 strips the latent is only 42 dB from
+  Burn's. The units are slow in f32, so a strip holds each value rounded to f16 and, beside it, what the rounding took off.
+  The two products together are as exact as f32, and about three times faster. The decoder's pictures are f16, as on Burn.
+- **The attention in the middle** works its softmax out as the keys go by, as the transformer's does.
+- **A wait after each of the four stages**, in both halves. Cancel takes effect there.
+- **No tuning.** Burn measures its kernels on the first tile; these have nothing to measure.
+
+What did not help: larger strips, and more keys at a time.
+
+The measurements are in the [progress note](../progress/2026-12-30-fine-detail-vae-on-a-mac.md).
+
 ## How it fits RePixel
 
 - **A model of its own in the panel's list**, under a name in our own words (never the model's or the publisher's name
@@ -417,7 +438,8 @@ The measurements are in the [progress note](../progress/2026-12-29-fine-detail-f
 - **The transformer runs on Candle.** Its work is matrix products, which Candle's Metal kernels do well (2 TFLOPS
   above). Its weights are 8-bit (Q8_0) and go through Candle's quantized product: 22.3 s per tile against 20.3 s in
   BF16, and 42 dB from BF16.
-- **The VAE runs on Burn,** about three times faster than Candle. The encoder runs in f32 and the decoder in f16
+- **The VAE runs on Burn,** about three times faster than Candle, except on an M5
+  ([its matrix units](#the-vae-on-the-matrix-units)). The encoder runs in f32 and the decoder in f16
   (step 1). Its convolutions run in strips so autotune's first measurements are cheap (step 2). Between the two
   engines only the 1 MB latent crosses.
 - **Weights are read tensor by tensor** onto the device, as the spike did: no memory map, no `unsafe`.

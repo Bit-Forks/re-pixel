@@ -3,6 +3,7 @@
 use crate::card_memory;
 use crate::config::{self, Config, DEFAULT_CREATIVITY, LATENT_CHANNELS, MAX_CREATIVITY};
 use crate::device::device;
+use crate::metal;
 use crate::resize::bicubic;
 use crate::transformer::Transformer;
 use crate::transformer_burn::{BurnTransformer, HostTransformer, activations};
@@ -265,8 +266,8 @@ pub enum MacShaders {
     Candle,
     /// The norms, residuals and rotary positions, each in one pass: on any Apple silicon.
     Joined,
-    /// Also the matrix products and the attention, on the matrix units in the graphics cores: an M5 or later with macOS
-    /// 26.2 or later.
+    /// Also the matrix products and the attention, and the whole VAE, on the matrix units in the graphics cores: an M5 or
+    /// later with macOS 26.2 or later.
     MatrixUnits,
 }
 
@@ -378,12 +379,19 @@ impl ModelRunner for DiffusionRunner {
     }
 }
 
-/// The model in memory: the transformer on Candle's Metal device or on Burn's, the VAE on Burn's.
+/// The VAE on its engine.
+enum Pictures {
+    Burn(Box<Vae>),
+    /// On the matrix units of an M5's graphics cores, with the transformer.
+    Units(Box<metal::Vae>),
+}
+
+/// The model in memory: the transformer on Candle's Metal device or on Burn's, the VAE on Burn's or beside the transformer.
 pub struct LoadedDiffusion {
     config: Config,
     transformer: Network,
     engine: TransformerEngine,
-    vae: Vae,
+    vae: Pictures,
     /// The graphics card the model's work on Burn runs on.
     device: BurnDevice,
     held: u64,
@@ -470,7 +478,7 @@ impl LoadedDiffusion {
             return Err(no_card());
         }
         let (stream, burn) = (Lease::take(), device());
-        let (network, vae, bf16) = stream.executes(|| -> Result<(Network, Vae, bool), AiError> {
+        let (network, vae, bf16) = stream.executes(|| -> Result<(Network, Pictures, bool), AiError> {
             let bf16 = candle.is_some() || activations(&burn) == FloatDType::BF16;
             let network = match &candle {
                 Some(candle) => Network::Candle(Box::new(
@@ -483,6 +491,14 @@ impl LoadedDiffusion {
                         .ok_or_else(|| card_failed(&burn, "loading the model"))??,
                 )),
             };
+            if let (Network::Candle(transformer), Some(candle)) = (&network, &candle)
+                && transformer.shaders() == MacShaders::MatrixUnits
+            {
+                let units = guarded(|| metal::Vae::load(&mut vae_weights, candle, LATENT_CHANNELS, config.tile()));
+                if let Some(units) = units.ok_or_else(|| card_failed(&burn, "loading the model"))?? {
+                    return Ok((network, Pictures::Units(Box::new(units)), bf16));
+                }
+            }
             let half = burn.supports_dtype(FloatDType::F16);
             // Taking turns, the card has memory of its own, which may be as little as 4 GB, so the VAE makes its large
             // layers in strips; a card that shares the computer's memory makes them whole, which is faster.
@@ -490,7 +506,7 @@ impl LoadedDiffusion {
             let vae = guarded(|| Vae::load(&mut vae_weights, &burn, LATENT_CHANNELS, half, layers))
                 .ok_or_else(|| card_failed(&burn, "loading the model"))?
                 .map_err(|e| not_this_model(&e))?;
-            Ok((network, vae, bf16))
+            Ok((network, Pictures::Burn(Box::new(vae)), bf16))
         })?;
         let turns = if matches!(network, Network::Waiting(_)) { Turns::On } else { Turns::Off };
         let held = memory_for(transformer, turns).unwrap_or(0);
@@ -552,14 +568,20 @@ impl LoadedDiffusion {
         let enlarged: Vec<f32> = planes.iter().flat_map(|p| if scale == 1 { p.clone() } else { bicubic(p, s, s, tile, tile) }).collect();
         progress(2);
         let device = &self.device;
-        let latent = on_card(device, "encoding the tile", || self.vae.encode(enlarged, tile, stop))?;
+        let latent = on_card(device, "encoding the tile", || match &self.vae {
+            Pictures::Burn(vae) => vae.encode(enlarged, tile, stop),
+            Pictures::Units(vae) => vae.encode(&enlarged, tile, stop),
+        })?;
         let lq: Vec<f32> = latent.iter().map(|v| v * SCALING).collect();
         progress(15);
         let velocity =
             on_card(device, "running the model", || self.transformer.velocity(device, &lq, row, stop, &|i, n| progress(15 + (60 * i / n.max(1)) as u8)))?;
         let t = t as f32;
         let corrected: Vec<f32> = lq.iter().zip(&velocity).map(|(z, v)| (z - t * v) / SCALING).collect();
-        let decoded = on_card(device, "decoding the tile", || self.vae.decode(corrected, self.config.baked_latent_size, stop))?;
+        let decoded = on_card(device, "decoding the tile", || match &self.vae {
+            Pictures::Burn(vae) => vae.decode(corrected, self.config.baked_latent_size, stop),
+            Pictures::Units(vae) => vae.decode(&corrected, self.config.baked_latent_size, stop),
+        })?;
         // To 8 bits as the publisher's pipeline does: scaled, clamped and truncated.
         let area = tile * tile;
         let mut out = vec![0u8; area * 3];
