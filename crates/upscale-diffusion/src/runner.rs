@@ -37,6 +37,10 @@ const STRIP_WORKING_BYTES_PER_PIXEL: u64 = 2304;
 /// and one attention head's scores at a time (about 0.5 GB for a 1024-px tile).
 const STEP_BYTES_PER_PIXEL: u64 = 512;
 
+/// The sums [`measure_memory`] makes, in powers of two of f32 numbers: 128 kB to 128 MB, the sizes both versions' tiles were
+/// seen to have measured on a Tesla T4.
+const MEASURED_SUMS: std::ops::RangeInclusive<u32> = 15..=25;
+
 /// Runs `work`, turning a panic inside Burn, Candle or the GPU layer into `None`. `AssertUnwindSafe` holds because a
 /// caller that gets `None` drops everything the closure touched and reports an error.
 pub(crate) fn guarded<T>(work: impl FnOnce() -> T) -> Option<T> {
@@ -159,6 +163,29 @@ pub fn graphics_card_answers() -> bool {
     answers
 }
 
+/// Has cubecl measure the card's memory now, while little is on it.
+///
+/// Choosing between kernels, cubecl compares them with the speed of the card's memory. It measures that once in a run of the
+/// app for every doubling of the bytes a calculation moves, when the first one of that size comes, and each time takes about
+/// 2 GB for a moment. Within a tile that makes the card's fullest moment 2 GB fuller. Where the card then refuses, cubecl
+/// 0.11.4 also never leaves the mode it measures in: every piece of the stream's memory is from then on its own, none is
+/// used again, and a tile needs more than a card with 4 GB has. A sum asks for exactly the measurement of its size.
+///
+/// It runs on the card check's stream, so a refusal here leaves the model's stream alone, and ends the measuring.
+fn measure_memory(device: &BurnDevice) {
+    PROBE_STREAM.executes(|| {
+        for numbers in MEASURED_SUMS.map(|power| 1 << power) {
+            let sum = guarded(|| BurnTensor::<1>::zeros([numbers], device).sum().try_into_data().is_ok());
+            if sum != Some(true) || card_memory::refused() {
+                break;
+            }
+        }
+        guarded(|| device.memory_cleanup());
+    });
+    // A refusal here explains no later failure.
+    card_memory::worked();
+}
+
 /// Makes `card` the one models load on from now on, or (`None`) the one Burn picks. A model already loaded stays on its
 /// card: unload it first, and the memory it held there is given back.
 pub fn use_graphics_card(card: Option<DeviceKind>) {
@@ -278,6 +305,30 @@ impl MacShaders {
             Ok("candle") => MacShaders::Candle,
             Ok("joined") => MacShaders::Joined,
             _ => MacShaders::MatrixUnits,
+        }
+    }
+}
+
+/// How Fine detail's large calculations run on a PC's graphics card, which Burn reaches through WGSL. The picture is the
+/// same up to rounding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PcKernels {
+    /// Burn's own convolutions, and products in f32.
+    Burn,
+    /// The VAE's convolutions as matrix products ([`crate::products`]), and the transformer's products and attention in
+    /// f16 where the card computes in it.
+    Fast,
+}
+
+impl PcKernels {
+    /// The kernels for this computer: [`PcKernels::Fast`] on Linux, the only system they have been measured on. This is
+    /// the one place that decides. `REPIXEL_FINE_DETAIL_KERNELS` set to `burn` or `fast` overrides it, for comparing.
+    pub fn from_env() -> PcKernels {
+        match std::env::var("REPIXEL_FINE_DETAIL_KERNELS").as_deref() {
+            Ok("burn") => PcKernels::Burn,
+            Ok("fast") => PcKernels::Fast,
+            _ if cfg!(target_os = "linux") => PcKernels::Fast,
+            _ => PcKernels::Burn,
         }
     }
 }
@@ -442,16 +493,21 @@ impl LoadedDiffusion {
     /// As [`LoadedDiffusion::load_on`], with `turns` saying whether the transformer on Burn takes turns with the VAE
     /// on the card. On Candle (Metal, whose card shares the system's memory) the transformer always stays.
     pub fn load_taking_turns(transformer: &Path, quantize: bool, engine: TransformerEngine, turns: Turns) -> Result<Self, AiError> {
-        Self::load_as(transformer, quantize, engine, turns, MacShaders::from_env())
+        Self::load_with_kernels(transformer, quantize, engine, turns, PcKernels::from_env())
+    }
+
+    /// As [`LoadedDiffusion::load_taking_turns`], with Burn's work done by `kernels`.
+    pub fn load_with_kernels(transformer: &Path, quantize: bool, engine: TransformerEngine, turns: Turns, kernels: PcKernels) -> Result<Self, AiError> {
+        Self::load_as(transformer, quantize, engine, turns, MacShaders::from_env(), kernels)
     }
 
     /// The model on Candle with RePixel's own shaders up to `shaders`, as far as this computer runs them
     /// ([`LoadedDiffusion::shaders`] says).
     pub fn load_with_shaders(transformer: &Path, quantize: bool, shaders: MacShaders) -> Result<Self, AiError> {
-        Self::load_as(transformer, quantize, TransformerEngine::Candle, Turns::Off, shaders)
+        Self::load_as(transformer, quantize, TransformerEngine::Candle, Turns::Off, shaders, PcKernels::from_env())
     }
 
-    fn load_as(transformer: &Path, quantize: bool, engine: TransformerEngine, turns: Turns, shaders: MacShaders) -> Result<Self, AiError> {
+    fn load_as(transformer: &Path, quantize: bool, engine: TransformerEngine, turns: Turns, shaders: MacShaders, kernels: PcKernels) -> Result<Self, AiError> {
         let version = Version::of(transformer);
         let config = Config::read(&transformer.with_file_name(version.config_file())).map_err(|e| not_this_model(&e))?;
         if config.is_light() != (version == Version::Light) {
@@ -478,6 +534,9 @@ impl LoadedDiffusion {
             return Err(no_card());
         }
         let (stream, burn) = (Lease::take(), device());
+        if engine == TransformerEngine::Burn && kernels == PcKernels::Fast {
+            measure_memory(&burn);
+        }
         let (network, vae, bf16) = stream.executes(|| -> Result<(Network, Pictures, bool), AiError> {
             let bf16 = candle.is_some() || activations(&burn) == FloatDType::BF16;
             let network = match &candle {
@@ -485,9 +544,9 @@ impl LoadedDiffusion {
                     guarded(|| Transformer::load(&mut transformer_weights, &config, candle, quantize, shaders))
                         .ok_or_else(|| card_failed(&burn, "loading the model"))??,
                 )),
-                None if turns == Turns::On => Network::Waiting(Box::new(HostTransformer::read(&mut transformer_weights, &config, quantize)?)),
+                None if turns == Turns::On => Network::Waiting(Box::new(HostTransformer::read(&mut transformer_weights, &config, quantize, kernels)?)),
                 None => Network::Burn(Box::new(
-                    guarded(|| BurnTransformer::load(&mut transformer_weights, &config, &burn, quantize))
+                    guarded(|| BurnTransformer::load(&mut transformer_weights, &config, &burn, quantize, kernels))
                         .ok_or_else(|| card_failed(&burn, "loading the model"))??,
                 )),
             };
@@ -503,7 +562,7 @@ impl LoadedDiffusion {
             // Taking turns, the card has memory of its own, which may be as little as 4 GB, so the VAE makes its large
             // layers in strips; a card that shares the computer's memory makes them whole, which is faster.
             let layers = if matches!(network, Network::Waiting(_)) { Layers::InStrips } else { Layers::Whole };
-            let vae = guarded(|| Vae::load(&mut vae_weights, &burn, LATENT_CHANNELS, half, layers))
+            let vae = guarded(|| Vae::load(&mut vae_weights, &burn, LATENT_CHANNELS, half, layers, kernels))
                 .ok_or_else(|| card_failed(&burn, "loading the model"))?
                 .map_err(|e| not_this_model(&e))?;
             Ok((network, Pictures::Burn(Box::new(vae)), bf16))

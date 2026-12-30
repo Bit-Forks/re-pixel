@@ -1544,7 +1544,7 @@ fn overview(ui: &mut Ui, tr: &Tr, offer: &Offer) {
             let mut on = if cfg!(target_os = "macos") {
                 tr.t(if light { "Measured with the full version on an Apple M4" } else { "Measured on an Apple M4" })
             } else if cfg!(target_os = "linux") {
-                tr.t(if light { "Measured with the full version on an RTX 3090 with Linux" } else { "Measured on an RTX 3090 with Linux" })
+                tr.t(if light { "Measured with the full version on an NVIDIA Tesla T4" } else { "Measured on an NVIDIA Tesla T4" })
             } else {
                 tr.t(if light { "Measured with the full version on an RTX 3070" } else { "Measured on an RTX 3070" })
             };

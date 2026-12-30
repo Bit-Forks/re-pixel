@@ -29,7 +29,7 @@ Mac's). Burn's shaders on Windows and Linux (WGSL) have no BF16, so there those 
 - **8-bit weights.** The blocks' linear layers are Burn's block-scaled 8-bit tensors (signed values, one f16 scale
   per 32), made from the very Q8_0 bytes Candle uses. There's no new file: the same 4.2 GB file, or the
   publisher's file quantized the same way as it is read. They are multiplied in f32 and rounded to BF16, as Candle
-  does.
+  does; on Linux in f16 since 2026-12-30 ([below](#faster-kernels-on-linux)).
 - **In f32:** layer norms, the RMS norms of queries and keys, the interleaved rotary positions, residuals and
   modulation.
 - **Attention:** Burn's plain attention (scores, softmax, product), in BF16. Since 2026-12-09 it takes one head at a
@@ -95,11 +95,71 @@ per tile measured on this Mac on 2026-12-06.
   On an RTX 3070 (8 GB), with the transformer taking turns with the VAE on the card, a tile takes about 45 s and
   the card holds at most 5.2 GB after the first tile. Without BF16 there, the tiles are 40.7–43.8 dB from the
   publisher's results, against 46–50 dB on the Mac ([2026-12-09-fine-detail-8gb-card-stage-2.md](../progress/2026-12-09-fine-detail-8gb-card-stage-2.md)).
-- **Possible later gains, not tried:**
-  - attention and the 8-bit products in f16 rather than BF16 and f32: a few seconds a tile, measured in isolation,
-    but further from the publisher's rounding;
-  - keeping the kernel measurements between sessions: Burn's `persistence` feature, off for the reason given in
+- **Possible later gains:**
+  - attention and the 8-bit products in f16 rather than BF16 and f32: done on Linux since 2026-12-30
+    ([below](#faster-kernels-on-linux));
+  - not tried: keeping the kernel measurements between sessions: Burn's `persistence` feature, off for the reason given in
     [hardware-support.md](../hardware-support.md).
+
+## Faster kernels on Linux
+
+Since 2026-12-30 Fine detail on Linux uses other kernels on Burn than before (`PcKernels::Fast` in
+`crates/upscale-diffusion/src/runner.rs`). teepean found the cause and the first remedy in
+[pull request 11](https://github.com/juansebsol/re-pixel/pull/11), and measured 7.5 s a tile instead of 56 s on an RTX 3090
+there. This is RePixel's own version, started from that approach.
+
+**Why it was slow.** Through WGSL, Burn has one kernel for the VAE's convolutions, and it is slow: on a Tesla T4 the
+convolutions took most of the VAE's 137 s, of 167 s for a whole tile. Burn's matrix products are well made on the same card.
+
+**The VAE's convolutions are matrix products** (`src/products.rs`):
+
+- A 1×1 convolution is one product.
+- A 3×3 convolution that skips every other place (stride 2) is one product of the weights by the windows it reads, as in pull
+  request 11. The windows are a view of the input, not a copy.
+- Every other 3×3 convolution goes by Winograd's method (Lavin and Gray, 2015, arXiv:1509.09308). It needs 2.25 multiplications a
+  result instead of 9 with squares of 4 × 4 results, and 4 with squares of 2 × 2. The encoder, in f32, uses 4 × 4. The decoder, in
+  f16, uses 2 × 2: 4 × 4 made a tile 1.4 s faster there, but every reference tile 0.3 to 1.2 dB further from the publisher's.
+- The weights are rearranged for this on the processor while loading, in about a second. On the card it took longer, because Burn first
+  times its kernels for every layer's size.
+
+One whole layer on the T4, in ms:
+
+| Layer | Burn's convolution | Windows, as in pull request 11 | Winograd, 2 × 2 | Winograd, 4 × 4 |
+|---|---|---|---|---|
+| 128 channels, 1024 × 1024, f32 | 1415 | 241 | 277 | 196 |
+| 256 channels, 512 × 512, f32 | 3129 | 214 | 188 | 129 |
+| 512 channels, 256 × 256, f32 | 4973 | 184 | 127 | 80 |
+| 512 channels, 256 × 256, f16 | 4039 | 121 | 74 | 52 |
+
+The windows are a little faster than pull request 11's own slices (282, 239 and 202 ms for the first three).
+
+**The transformer multiplies in f16** where the card has it: the 8-bit layers' products and the attention. Everything between them
+stays in f32. A score cannot pass f16's largest number: the queries' and keys' norms bound it to 760 of 65504. Without f16 on
+the card the products stay in f32. So do the light version's layers whose input is not a multiple of 512 wide: for those Burn also
+tries an f16 kernel it cannot build, and its panic, though caught, reaches the log.
+
+**The waiting weights are sent without a copy.** Between steps the transformer waits in the processor's memory. Each block was copied
+there before it was sent; now it is read where it lies.
+
+**What stays as it was:** one attention head at a time, 1024 tokens at a time, strips written in place, and a wait for the card after
+each piece, so no piece keeps the card from drawing the desktop. More heads at once gained nothing on the T4.
+
+**Memory.** The rearranged weights take about 500 MB more of the card than the plain ones. Three things make up for it:
+
+- **A residual block is added to its own input, in that one's memory.** At the encoder's full size each tensor is 512 MB, and one less
+  of them is held at once.
+- **The VAE gives unused memory back after each stage.** cubecl keeps the memory of every size of piece it has seen. Giving it back
+  takes no measurable time.
+- **cubecl measures the card's memory before the model is on it** (`measure_memory` in `runner.rs`). To choose kernels, cubecl compares
+  them with the speed of the card's memory. It measures that once per session for every doubling of the bytes a calculation moves,
+  and takes 2 GB for a moment each time. Before, that happened within the first tile.
+
+The last one is also a matter of safety. When the card refuses those 2 GB, cubecl 0.11.4 never leaves the mode it measures in, and from
+then on no memory of that stream is used twice. With 4 GB free, the second tile then ran out of memory. The kernels used before have the
+same trouble, but their smaller pieces got through.
+
+**One place decides.** `PcKernels::from_env` picks these kernels on Linux only. Windows takes the same route through WGSL and can be
+switched on there once it has been tested. Remove dust and scratches and Colorize use Burn's own kernels everywhere.
 
 ## Not done
 

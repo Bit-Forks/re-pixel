@@ -1130,7 +1130,7 @@ fn availability(a: &repixel_engine::Availability) -> String {
 const TIMED_ON: &str = if cfg!(target_os = "macos") {
     "an Apple M4"
 } else if cfg!(target_os = "linux") {
-    "an RTX 3090 with Linux"
+    "an NVIDIA Tesla T4"
 } else {
     "an RTX 3070"
 };

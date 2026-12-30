@@ -10,12 +10,12 @@ use craft_ai_engine::LoadedModel;
 use craft_ai_engine::RunContext;
 use craft_ai_engine::testing::check_runner_paced;
 use repixel_upscale_diffusion::{
-    CONFIG_FILE, CREATIVITY_PARAM, DiffusionRunner, LoadedDiffusion, MacShaders, QUANTIZED_FILE, TRANSFORMER_FILE, TransformerEngine, Turns, VAE_FILE, Version,
-    bicubic, graphics_card, graphics_card_answers, quantize_transformer,
+    CONFIG_FILE, CREATIVITY_PARAM, DiffusionRunner, LoadedDiffusion, MacShaders, PcKernels, QUANTIZED_FILE, TRANSFORMER_FILE, TransformerEngine, Turns,
+    VAE_FILE, Version, bicubic, graphics_card, graphics_card_answers, quantize_transformer,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 mod klein;
 mod lost;
@@ -296,6 +296,13 @@ fn request(side: u32, creativity: Option<serde_json::Value>) -> Request {
     }
 }
 
+/// Held by the contract tests, which have 50 s for a job, and by those that make Burn time the most kernels: together on one
+/// graphics chip they pass that limit.
+fn tuning_alone() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 // ------------------------------------------------------------------------------------------------ the contract
 
 #[test]
@@ -306,6 +313,7 @@ fn the_runner_passes_the_shared_engine_conformance_suite() {
     let dir = tempfile::tempdir().unwrap();
     let weights = synthetic(dir.path());
     let bad = Request::new(CapabilityId::parse("image.upscale").unwrap());
+    let _alone = tuning_alone();
     // The first run measures kernels (autotune) and compiles shaders: 50 ms between the suite's polls allows 50 s.
     check_runner_paced(
         Arc::new(DiffusionRunner::new().unwrap()),
@@ -497,6 +505,35 @@ fn pieces_draw_the_same(model: fn(&Path) -> PathBuf) {
     let db = psnr(&draw(Turns::On), &draw(Turns::Off));
     eprintln!("in pieces: {db:.1} dB from every token at once");
     assert!(db > 45.0, "only rounding may differ: {db:.1} dB");
+}
+
+#[test]
+fn the_fast_kernels_for_a_pc_draw_the_same_tile() {
+    fast_kernels_draw_the_same(|dir| synthetic_with_heads(dir, 32, 128));
+}
+
+#[test]
+fn the_fast_kernels_for_a_pc_draw_the_same_tile_of_the_light_version() {
+    fast_kernels_draw_the_same(|dir| synthetic_light_with_heads(dir, 32, 128));
+}
+
+/// The convolutions as matrix products and, where the card has f16 and no bf16, the transformer's products in f16, against
+/// Burn's own kernels in f32. With heads of 128, since only layers at least 512 wide multiply in f16.
+fn fast_kernels_draw_the_same(model: fn(&Path) -> PathBuf) {
+    if !gpu() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let weights = model(dir.path());
+    let _alone = tuning_alone();
+    let draw = |kernels: PcKernels| {
+        let loaded = LoadedDiffusion::load_with_kernels(&weights, true, TransformerEngine::Burn, Turns::On, kernels).unwrap();
+        loaded.upscale_rgb(&scene(64), 64, 4).unwrap()
+    };
+    let db = psnr(&draw(PcKernels::Fast), &draw(PcKernels::Burn));
+    eprintln!("the fast kernels: {db:.1} dB from Burn's own");
+    // f16's rounding alone came to 46 to 48 dB on a Tesla T4: these toy networks enlarge it.
+    assert!(db > 40.0, "only rounding may differ: {db:.1} dB");
 }
 
 #[test]

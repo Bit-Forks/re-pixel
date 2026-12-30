@@ -1,7 +1,7 @@
 //! The dust model's runner against the shared engine contract, with a small synthetic model of the same architecture in
 //! the published file's form (GGUF, 4 bits), and against damaged files.
 
-use crate::{Synth, Values, gpu, models_dir, png, psnr, scene, synthetic_vae};
+use crate::{Synth, Values, gpu, models_dir, png, psnr, scene, synthetic_vae, tuning_alone};
 use craft::image_codecs::{ChannelLayout, SampleType, decode};
 use craft_ai_core::{CapabilityId, ErrorKind, InputRole, Payload, Request};
 use craft_ai_engine::testing::check_runner_paced;
@@ -155,6 +155,7 @@ fn the_dust_runner_passes_the_shared_engine_conformance_suite() {
     let weights = model(dir.path());
     let bad = Request::new(CapabilityId::parse(KLEIN_CAPABILITY).unwrap());
     let pace = std::time::Duration::from_millis(50);
+    let _alone = tuning_alone();
     check_runner_paced(Arc::new(runner()), &weights, &request(TILE), &bad, ErrorKind::InvalidRequest, pace).unwrap();
 }
 

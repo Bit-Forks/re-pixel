@@ -756,7 +756,7 @@ mod tests {
         candle_core::safetensors::save(&Toy::new().0, &path).unwrap();
         let (side, small) = (256, 32);
         let mut weights = Weights::open(&path).unwrap();
-        let burn = crate::vae::Vae::load(&mut weights, &crate::device::device(), 16, true, crate::vae::Layers::Whole).unwrap();
+        let burn = crate::vae::Vae::load(&mut weights, &crate::device::device(), 16, true, crate::vae::Layers::Whole, crate::runner::PcKernels::Burn).unwrap();
         let ours = Vae::load(&mut weights, &device, 16, side).unwrap().unwrap();
 
         let tile: Vec<f32> = values(3 * side * side, 10).iter().map(|v| (v + 1.0) / 2.0).collect();

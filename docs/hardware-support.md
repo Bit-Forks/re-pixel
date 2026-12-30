@@ -198,10 +198,36 @@ shorter pieces of work:
 | AMD Radeon RX 7900 XT (reported 2026-12-15) | 410 × 531 → 1640 × 2124 (4×) | 429 s |
 
 The RTX 3090 held 8.1 GB of the card at peak. That was measured before the transformer went to the card a block at a time
-([4 GB](#fine-detail-on-a-4-gb-card-2026-12-11)) and no longer applies. RePixel's time estimate on Linux comes from this
-test until there are newer figures.
+([4 GB](#fine-detail-on-a-4-gb-card-2026-12-11)) and no longer applies. Both times are from before the
+[faster kernels](#faster-fine-detail-on-linux-2026-12-30).
+
+### Faster Fine detail on Linux (2026-12-30)
+
+Fine detail got other kernels on Linux ([how they work](design/fine-detail-on-burn.md#faster-kernels-on-linux)). The same rented card
+as [below](#nvidia-tesla-t4-2026-12-29), and a newer one, an NVIDIA L4 (a server card of 2023 with 22 GB, driver 580.82.07). The
+versions took turns, 512 × 512 at 2×. RePixel's time estimate on Linux comes from the T4, which is slower than most cards people
+have, so theirs should take less.
+
+| Card | Model | A tile, before | A tile, now | First tile, before | First tile, now | Loading, before | Loading, now |
+|---|---|---|---|---|---|---|---|
+| Tesla T4 | Fine detail | 168 s | 29 s | 216 s | 63 s | 13 s | 25 s |
+| Tesla T4 | Fine detail, light version | 151 s | 18 s | 234 s | 58 s | 7 s | 19 s |
+| L4 | Fine detail | 87 s | 10.5 s | 175 s | 122 s | 12 s | 24 s |
+| L4 | Fine detail, light version | 80 s | 7 s | 144 s | 70 s | 7 s | 18 s |
+
+- **The card holds 2.8 GB at most,** where it was 4.2 GB for moments.
+- **With only 4 GB of the T4 free,** 800 × 800 at 2× (4 tiles) took 176 s, where it took 699 s
+  [before](#nvidia-tesla-t4-2026-12-29). The card refused nothing. Two tiles also ran with 3.3 GB free.
+- **The first tile after installing takes 148 s on the T4** (269 s before): NVIDIA's driver compiles the shaders once and keeps them on
+  disk. The T4's times in the table are from later starts, the L4's 175 and 122 s are such first tiles.
+- **With 0.7 GB free,** Fine detail stopped after 17 s with the message that the card may be out of memory. With the memory given back
+  it made its picture again.
+
+**Not tested with these kernels:** AMD and Intel cards, home cards, a real card with 4 GB. Windows keeps the earlier kernels.
 
 ### NVIDIA Tesla T4 (2026-12-29)
+
+Fine detail is faster since then ([above](#faster-fine-detail-on-linux-2026-12-30)); the other models are as measured here.
 
 A rented computer at Google Colab: Ubuntu 24.04, driver 580.82.07, 15 GB of card memory, 50 GB of memory. The `.deb` of the test
 build, `repixel-cli`, parts of the sample picture. Colab does not register NVIDIA's Vulkan driver, so that was done by hand.
