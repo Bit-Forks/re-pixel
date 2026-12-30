@@ -36,6 +36,7 @@ Newest first. **Before** is RePixel without the change, **after** is with it.
 
 | Change | Released in | Model | Computer | Before | After | Difference |
 |---|---|---|---|---|---|---|
+| The VAE on an M5's matrix units ([note](progress/2026-12-30-fine-detail-vae-on-a-mac.md)) | not yet | Fine detail | M5 Pro | 7.2 s | 4.1 s | **3.1 s faster** (43%), and loading 12 s faster |
 | RePixel's own shaders on a Mac ([note](progress/2026-12-29-fine-detail-faster-on-a-mac.md)) | not yet | Fine detail | M5 Pro | 13.0 s | 6.3 s | **6.7 s faster** (52%) |
 | | | Fine detail, light version | M5 Pro | 11.5 s | 5.3 s | **6.2 s faster** (54%) |
 | | | Fine detail | M1 to M4 | not measured | not measured | about 14% faster by a test on the M5 Pro without its matrix units |

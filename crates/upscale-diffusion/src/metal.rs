@@ -3,6 +3,7 @@
 //!   where Candle makes several. For every Mac with Apple silicon.
 //! - [`Units`]: the matrix products and the attention on the matrix units of an M5's graphics cores, which Candle 0.11.1
 //!   does not reach. Only where the chip has them and macOS compiles their shaders (26.2 on).
+//! - [`Vae`]: the whole VAE on the same units, instead of Burn's.
 //!
 //! Both round where Candle's way rounds, so the picture is the same up to rounding. What a computer cannot run is left out
 //! as the model is loaded, and Candle's own operations do that work. Measurements: docs/design/kandinsky-imagesr.md.
@@ -11,9 +12,12 @@ use crate::MacShaders;
 use crate::config::Config;
 use candle_core::{CpuStorage, CustomOp1, DType, Device, Layout, MetalStorage, Result, Shape, Storage, Tensor, bail};
 use candle_metal_kernels::MetalKernelError;
-use candle_metal_kernels::metal::{Buffer, ComputeCommandEncoder, ComputePipeline, ConstantValues, Device as Card, Library, Value};
+use candle_metal_kernels::metal::{ComputeCommandEncoder, ComputePipeline, ConstantValues, Device as Card, Library, Value};
 use objc2_metal::{MTLDevice, MTLGPUFamily, MTLSize};
 use std::sync::Arc;
+
+mod vae;
+pub(crate) use vae::Vae;
 
 /// The head width both sets of shaders are written for: the published model's.
 const HEAD: usize = 128;
@@ -49,9 +53,9 @@ fn ready<T>(what: &str, made: std::result::Result<T, MetalKernelError>) -> Optio
     made.inspect_err(|e| log::info!("Fine detail works without {what}: {e}")).ok()
 }
 
-/// The kernel `name`, with or without its bias and its GELU where it has them.
-fn kernel(card: &Card, library: &Library, name: &str, bias: bool, gelu: bool) -> std::result::Result<ComputePipeline, MetalKernelError> {
-    let constants = ConstantValues::new(vec![(0, Value::Bool(bias)), (1, Value::Bool(gelu))]);
+/// The kernel `name`, its function constants set to `constants` in their order.
+fn kernel(card: &Card, library: &Library, name: &str, constants: &[bool]) -> std::result::Result<ComputePipeline, MetalKernelError> {
+    let constants = ConstantValues::new(constants.iter().enumerate().map(|(i, on)| (i, Value::Bool(*on))).collect());
     card.new_compute_pipeline_state_with_function(&library.get_function(name, Some(&constants))?)
 }
 
@@ -105,6 +109,14 @@ fn begins(storage: &MetalStorage, layout: &Layout) -> Result<usize> {
     Ok(layout.start_offset() * candle_core::backend::BackendStorage::dtype(storage).size_in_bytes())
 }
 
+/// Gives a kernel `input` at `place`.
+fn bind(encoder: &ComputeCommandEncoder, place: usize, input: &Tensor) -> Result<()> {
+    let (storage, layout) = input.storage_and_layout();
+    let Storage::Metal(storage) = &*storage else { bail!("a shader's input is not on the graphics card") };
+    encoder.set_input_buffer(place, Some(storage.buffer()), begins(storage, layout)?);
+    Ok(())
+}
+
 impl CustomOp1 for Run<'_> {
     fn name(&self) -> &'static str {
         "repixel-shader"
@@ -122,12 +134,9 @@ impl CustomOp1 for Run<'_> {
         encoder.set_compute_pipeline_state(self.kernel);
         encoder.set_output_buffer(0, Some(&result), 0);
         encoder.set_bytes(1, &self.sizes);
-        let bind = |place: usize, buffer: &Buffer, offset: usize| encoder.set_input_buffer(place, Some(buffer), offset);
-        bind(2, first.buffer(), begins(first, layout)?);
+        encoder.set_input_buffer(2, Some(first.buffer()), begins(first, layout)?);
         for (i, input) in self.inputs.iter().enumerate().skip(1) {
-            let (storage, layout) = input.storage_and_layout();
-            let Storage::Metal(storage) = &*storage else { bail!("a shader's input is not on the graphics card") };
-            bind(2 + i, storage.buffer(), begins(storage, layout)?);
+            bind(encoder, 2 + i, input)?;
         }
         match self.over {
             Over::Groups(groups) => encoder.dispatch_thread_groups(groups, size(LANES, 1, 1)),
@@ -145,7 +154,7 @@ struct Carried {
 
 impl Carried {
     fn new(card: &Card, library: &Library, name: &str, bias: bool) -> std::result::Result<Carried, MetalKernelError> {
-        let of = |dtype: &str| kernel(card, library, &format!("{name}_{dtype}"), bias, false);
+        let of = |dtype: &str| kernel(card, library, &format!("{name}_{dtype}"), &[bias, false]);
         Ok(Carried { bf16: of("bf16")?, f32: of("f32")? })
     }
 
@@ -169,7 +178,7 @@ impl Steps {
             modulate: Carried::new(card, &library, "modulate", false)?,
             residual: Carried::new(card, &library, "residual", false)?,
             residual_and_bias: Carried::new(card, &library, "residual", true)?,
-            turn: kernel(card, &library, "turn", false, false)?,
+            turn: kernel(card, &library, "turn", &[false, false])?,
         })
     }
 
@@ -220,7 +229,7 @@ pub(crate) struct Units {
 impl Units {
     fn new(card: &Card) -> std::result::Result<Units, MetalKernelError> {
         let library = card.new_library_with_source(include_str!("metal/units.metal"), None)?;
-        let kernel = |name: &str, bias: bool, gelu: bool| kernel(card, &library, name, bias, gelu);
+        let kernel = |name: &str, bias: bool, gelu: bool| kernel(card, &library, name, &[bias, gelu]);
         Ok(Units {
             unpack: kernel("unpack", false, false)?,
             product: kernel("product", false, false)?,
