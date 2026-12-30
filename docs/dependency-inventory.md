@@ -72,6 +72,8 @@ others, in file and folder names) draw with the fonts installed on the computer.
 | `safetensors` 0.6 | Apache-2.0 | upscale-burn | Reads the weights files (General, the web-photo RealPLKSR and GFPGAN) into Burn tensors after checking every name, shape and type |
 | `lightcraft-faces` (storytold/lightcraft, pinned commit) | MIT OR Apache-2.0 | faces | LightCraft's YuNet face finder on its own checked pure-Rust interpreter; brings `ndarray` and `matrixmultiply` (MIT OR Apache-2.0). A departure from shared rule 9 until it moves into craft-libs ([dependency-compatibility.md](dependency-compatibility.md#departures-from-the-shared-rules)) |
 | `sha2` 0.10 | MIT OR Apache-2.0 | inference | Checks each downloaded or installed face-model file against its published SHA-256 |
+| `candle-metal-kernels` `=0.11.1` (macOS only) | MIT OR Apache-2.0 | upscale-diffusion | Candle's Metal layer, to run RePixel's own shaders for Fine detail as Candle operations (`src/metal.rs`); no `unsafe` in RePixel. Already in the graph through Candle, at this version |
+| `objc2-metal` `=0.3.2` (macOS only) | Zlib OR Apache-2.0 OR MIT | upscale-diffusion | The question whether a Mac's chip has matrix units (`supportsFamily`), and the type for the size of a shader's run. Already in the graph through Candle and Burn, at this version |
 | `accelerate-src` 0.3.2 (macOS, through Candle's `accelerate`) | MIT OR Apache-2.0 | upscale-candle | Links Apple's Accelerate framework, which Candle's CPU matrix multiply then uses |
 | `rten`, `rten-tensor` `=0.28.0` (dev) | MIT OR Apache-2.0 | upscale-candle and upscale-burn tests | An independent ONNX runtime (the shared rten engine's) to cross-check each network against an ONNX export (SRVGG: the same weights; RealPLKSR: darktable's export) |
 

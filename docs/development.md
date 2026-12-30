@@ -85,6 +85,10 @@ taken, so when a graphics driver ends the app the last line names the step. `RUS
 - Fine detail's transformer runs on Candle (Metal) on a Mac and on Burn elsewhere, from the same 8-bit weights
   ([design/fine-detail-on-burn.md](design/fine-detail-on-burn.md)). `REPIXEL_FINE_DETAIL_ENGINE=burn` or `candle`
   picks the engine, to compare the two; the app and `repixel-cli` both read it.
+- On a Mac, much of that work runs through RePixel's own shaders, on an M5 or later on the chip's matrix units
+  ([design/kandinsky-imagesr.md](design/kandinsky-imagesr.md#on-a-mac-repixels-own-shaders)).
+  `REPIXEL_FINE_DETAIL_SHADERS=candle` leaves them all out, and `joined` only the matrix units, to compare. The log says
+  which are in use.
 - The graphics-card route measures its kernels the first time it meets a tile size in a run (autotune, a few
   seconds); the pipeline gives every tile of a picture one size, so that happens once per picture size and run.
 - Dev builds compile dependencies optimised and without debug assertions (the GPU stack is about three times slower

@@ -10,8 +10,8 @@ use craft_ai_engine::LoadedModel;
 use craft_ai_engine::RunContext;
 use craft_ai_engine::testing::check_runner_paced;
 use repixel_upscale_diffusion::{
-    CONFIG_FILE, CREATIVITY_PARAM, DiffusionRunner, LoadedDiffusion, QUANTIZED_FILE, TRANSFORMER_FILE, TransformerEngine, Turns, VAE_FILE, Version, bicubic,
-    graphics_card, graphics_card_answers, quantize_transformer,
+    CONFIG_FILE, CREATIVITY_PARAM, DiffusionRunner, LoadedDiffusion, MacShaders, QUANTIZED_FILE, TRANSFORMER_FILE, TransformerEngine, Turns, VAE_FILE, Version,
+    bicubic, graphics_card, graphics_card_answers, quantize_transformer,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -97,11 +97,13 @@ impl Values {
 struct Synth {
     map: HashMap<String, Tensor>,
     values: Values,
+    /// The linear layers' biases reach this far from 0.
+    bias: f32,
 }
 
 impl Synth {
     fn new() -> Self {
-        Synth { map: HashMap::new(), values: Values(7) }
+        Synth { map: HashMap::new(), values: Values(7), bias: 0.01 }
     }
     fn random(&mut self, name: &str, shape: &[usize], scale: f32, dtype: DType) {
         let n = shape.iter().product();
@@ -114,7 +116,7 @@ impl Synth {
     fn linear(&mut self, p: &str, input: usize, output: usize, bias: bool, dtype: DType) {
         self.random(&format!("{p}.weight"), &[output, input], 1.0 / (input as f32).sqrt(), dtype);
         if bias {
-            self.random(&format!("{p}.bias"), &[output], 0.01, dtype);
+            self.random(&format!("{p}.bias"), &[output], self.bias, dtype);
         }
     }
     fn conv(&mut self, p: &str, input: usize, output: usize, k: usize) {
@@ -161,15 +163,24 @@ fn synthetic(dir: &Path) -> PathBuf {
 
 /// [`synthetic`] for a latent of `latent` × `latent`: tiles of eight times that many pixels.
 fn synthetic_for(dir: &Path, latent: usize) -> PathBuf {
-    let (width, ff, blocks, time) = (64, 128, 2, 32);
+    synthetic_with_heads(dir, latent, 32)
+}
+
+/// [`synthetic_for`] with heads of `head`, and the other widths in the same proportion. Its biases are large enough to show
+/// in the picture when one is left out.
+fn synthetic_with_heads(dir: &Path, latent: usize, head: usize) -> PathBuf {
+    let (width, ff, blocks, time) = (2 * head, 4 * head, 2, 32);
     let mut t = Synth::new();
+    if head > 32 {
+        t.bias = 0.5;
+    }
     for i in 0..blocks {
         let p = format!("visual_transformer_blocks.{i}");
         for l in ["to_query", "to_key", "to_value", "out_layer"] {
             t.linear(&format!("{p}.self_attention.{l}"), width, width, true, DType::BF16);
         }
-        t.fill(&format!("{p}.self_attention.query_norm.weight"), &[32], 1.0, DType::BF16);
-        t.fill(&format!("{p}.self_attention.key_norm.weight"), &[32], 1.0, DType::BF16);
+        t.fill(&format!("{p}.self_attention.query_norm.weight"), &[head], 1.0, DType::BF16);
+        t.fill(&format!("{p}.self_attention.key_norm.weight"), &[head], 1.0, DType::BF16);
         t.linear(&format!("{p}.feed_forward.in_layer"), width, ff, false, DType::BF16);
         t.linear(&format!("{p}.feed_forward.out_layer"), ff, width, false, DType::BF16);
         t.random(&format!("{p}.visual_modulation_table"), &[BAKED.len(), 6 * width], 0.1, DType::BF16);
@@ -186,26 +197,36 @@ fn synthetic_for(dir: &Path, latent: usize) -> PathBuf {
 
     let config = serde_json::json!({
         "model_dim": width, "ff_dim": ff, "num_visual_blocks": blocks, "in_visual_dim": 16, "out_visual_dim": 16,
-        "time_dim": time, "patch_size": [1, 2, 2], "axes_dims": [8, 12, 12], "baked_timesteps": BAKED,
+        "time_dim": time, "patch_size": [1, 2, 2], "axes_dims": axes(head), "baked_timesteps": BAKED,
         "baked_latent_size": latent, "baked_visual_modulation": true, "visual_cond": false
     });
     std::fs::write(dir.join(CONFIG_FILE), serde_json::to_vec(&config).unwrap()).unwrap();
     transformer
 }
 
+/// The rotary axes of a head, in the published model's proportion.
+fn axes(head: usize) -> [usize; 3] {
+    [head / 4, head * 3 / 8, head * 3 / 8]
+}
+
 /// The light version at toy widths: 37 blocks of width 64, so that the bridge has a block after it, their heads and
 /// feed-forward widths differing, for a `latent` × `latent` latent. Returns the transformer file's path, its siblings
 /// beside it.
 fn synthetic_light(dir: &Path, latent: usize) -> PathBuf {
-    let (width, time) = (64, 32);
-    let layout: Vec<[usize; 2]> = (0..37).map(|i| [1 + i % 2, 32 * (1 + i % 4)]).collect();
+    synthetic_light_with_heads(dir, latent, 32)
+}
+
+/// [`synthetic_light`] with heads of `head`, and the other widths in the same proportion.
+fn synthetic_light_with_heads(dir: &Path, latent: usize, head: usize) -> PathBuf {
+    let (width, time) = (2 * head, 32);
+    let layout: Vec<[usize; 2]> = (0..37).map(|i| [1 + i % 2, head * (1 + i % 4)]).collect();
     let mut t = Synth::new();
     for (i, &[heads, ff]) in layout.iter().enumerate() {
         let p = format!("visual_transformer_blocks.{i}");
-        t.linear(&format!("{p}.self_attention.qkv"), width, 3 * 32 * heads, true, DType::BF16);
-        t.linear(&format!("{p}.self_attention.out_layer"), 32 * heads, width, true, DType::BF16);
-        t.fill(&format!("{p}.self_attention.query_norm.weight"), &[32], 1.0, DType::F32);
-        t.fill(&format!("{p}.self_attention.key_norm.weight"), &[32], 1.0, DType::F32);
+        t.linear(&format!("{p}.self_attention.qkv"), width, 3 * head * heads, true, DType::BF16);
+        t.linear(&format!("{p}.self_attention.out_layer"), head * heads, width, true, DType::BF16);
+        t.fill(&format!("{p}.self_attention.query_norm.weight"), &[head], 1.0, DType::F32);
+        t.fill(&format!("{p}.self_attention.key_norm.weight"), &[head], 1.0, DType::F32);
         t.linear(&format!("{p}.feed_forward.in_layer"), width, ff, false, DType::BF16);
         t.linear(&format!("{p}.feed_forward.out_layer"), ff, width, false, DType::BF16);
         t.random(&format!("{p}.visual_modulation_table"), &[BAKED.len(), 6 * width], 0.1, DType::BF16);
@@ -223,8 +244,8 @@ fn synthetic_light(dir: &Path, latent: usize) -> PathBuf {
     synthetic_vae(16).save(&dir.join(VAE_FILE));
 
     let config = serde_json::json!({
-        "model_dim": width, "ff_dim": 128, "num_visual_blocks": layout.len(), "in_visual_dim": 16, "out_visual_dim": 16,
-        "time_dim": time, "patch_size": [1, 2, 2], "axes_dims": [8, 12, 12], "baked_timesteps": BAKED,
+        "model_dim": width, "ff_dim": 4 * head, "num_visual_blocks": layout.len(), "in_visual_dim": 16, "out_visual_dim": 16,
+        "time_dim": time, "patch_size": [1, 2, 2], "axes_dims": axes(head), "baked_timesteps": BAKED,
         "baked_latent_size": latent, "baked_visual_modulation": true, "visual_cond": false, "flash_layout": layout
     });
     std::fs::write(dir.join(Version::Light.config_file()), serde_json::to_vec(&config).unwrap()).unwrap();
@@ -379,6 +400,47 @@ fn burn_and_candle_draw_the_same_tile_of_the_light_version() {
     let strengths = psnr(&candle.upscale_rgb(&tile, 80, 7).unwrap(), &reference);
     eprintln!("engines {engines:.1} dB apart, strengths {strengths:.1} dB");
     assert!(engines > strengths + 25.0, "the engines are {engines:.1} dB apart, a step of strength {strengths:.1} dB");
+}
+
+#[test]
+fn the_shaders_for_a_mac_draw_what_candle_draws() {
+    let dir = tempfile::tempdir().unwrap();
+    let publisher = synthetic_with_heads(dir.path(), 32, 128);
+    shaders_draw_what_candle_draws(&publisher, &dir.path().join(QUANTIZED_FILE), 64);
+}
+
+/// The light version's shader is written for the published model's grid, so these are whole 1024-px tiles.
+#[test]
+fn the_shaders_for_a_mac_draw_what_candle_draws_of_the_light_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let publisher = synthetic_light_with_heads(dir.path(), 128, 128);
+    shaders_draw_what_candle_draws(&publisher, &dir.path().join(Version::Light.quantized_file()), 256);
+}
+
+/// Each of RePixel's own sets of shaders that this computer runs, against Candle's operations, on a tile of `side`.
+fn shaders_draw_what_candle_draws(publisher: &Path, q8: &Path, side: u32) {
+    if !gpu() || !candle() {
+        return;
+    }
+    quantize_transformer(publisher, q8).unwrap();
+    let load = |file: &Path, shaders: MacShaders| LoadedDiffusion::load_with_shaders(file, true, shaders).unwrap();
+    let candle = load(q8, MacShaders::Candle);
+    assert_eq!(candle.shaders(), MacShaders::Candle, "the old way can be forced");
+    let tile = scene(side);
+    let reference = candle.upscale_rgb(&tile, side, 8).unwrap();
+    let strengths = psnr(&candle.upscale_rgb(&tile, side, 7).unwrap(), &reference);
+    for shaders in [MacShaders::Joined, MacShaders::MatrixUnits] {
+        let model = load(q8, shaders);
+        if model.shaders() != shaders {
+            eprintln!("skipped: this computer does not run {shaders:?}");
+            continue;
+        }
+        let ours = model.upscale_rgb(&tile, side, 8).unwrap();
+        let apart = psnr(&ours, &reference);
+        eprintln!("{shaders:?}: {apart:.1} dB from Candle, a step of strength {strengths:.1} dB");
+        assert!(apart > strengths + 25.0, "{shaders:?}: {apart:.1} dB from Candle, a step of strength {strengths:.1} dB");
+        assert_eq!(load(publisher, shaders).upscale_rgb(&tile, side, 8).unwrap(), ours, "{shaders:?}: the publisher's file read into the same 8 bits");
+    }
 }
 
 #[test]
