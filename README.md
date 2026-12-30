@@ -36,7 +36,7 @@ compressed for this example (`samples/sample-compressed.jpg`). These screenshots
 
 ## Features
 
-- **Ten AI models:** seven enlarge photos, web images, art and text, and three restore ([below](#models)).
+- **Eleven AI models:** eight enlarge photos, web images, art and text, and three restore ([below](#models)).
 - **Restoration:** face restoration, compression repair, denoise and sharpen.
 - **Dust and scratches:** removed from scanned film and prints, changing only the damaged pixels.
 - **Colorize:** natural colors for black and white photos, keeping their own light and detail. The colors are a guess, not

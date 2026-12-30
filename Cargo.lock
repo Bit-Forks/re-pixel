@@ -9685,7 +9685,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "repixel"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "log",
  "repixel-engine",
@@ -9696,7 +9696,7 @@ dependencies = [
 
 [[package]]
 name = "repixel-cli"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "clap",
  "log",
@@ -9710,7 +9710,7 @@ dependencies = [
 
 [[package]]
 name = "repixel-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "proptest",
  "serde",
@@ -9720,7 +9720,7 @@ dependencies = [
 
 [[package]]
 name = "repixel-engine"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "craft",
  "repixel-core",
@@ -9736,7 +9736,7 @@ dependencies = [
 
 [[package]]
 name = "repixel-enhancement"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "craft",
  "proptest",
@@ -9749,7 +9749,7 @@ dependencies = [
 
 [[package]]
 name = "repixel-faces"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "lightcraft-faces",
  "proptest",
@@ -9758,7 +9758,7 @@ dependencies = [
 
 [[package]]
 name = "repixel-image-io"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "craft",
  "proptest",
@@ -9769,7 +9769,7 @@ dependencies = [
 
 [[package]]
 name = "repixel-inference"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "craft",
  "craft-ai-client",
@@ -9797,14 +9797,14 @@ dependencies = [
 
 [[package]]
 name = "repixel-tiling"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "proptest",
 ]
 
 [[package]]
 name = "repixel-ui-egui"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "craft",
  "craft-ai-egui",
@@ -9825,7 +9825,7 @@ dependencies = [
 
 [[package]]
 name = "repixel-upscale-burn"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "burn",
  "candle-core",
@@ -9846,7 +9846,7 @@ dependencies = [
 
 [[package]]
 name = "repixel-upscale-candle"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -9863,7 +9863,7 @@ dependencies = [
 
 [[package]]
 name = "repixel-upscale-diffusion"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "burn",
  "candle-core",
@@ -13535,7 +13535,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "craft",
  "craft-xtask",

@@ -12,7 +12,7 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 
 | # | Request | Area | Asked | Status |
 |---|---|---|---|---|
-| [1](#1-choose-which-graphics-card-runs-the-models) | Choose which graphics card runs the models | Graphics cards | 2026-12-11, Reddit | In progress |
+| [1](#1-choose-which-graphics-card-runs-the-models) | Choose which graphics card runs the models | Graphics cards | 2026-12-11, Reddit | Shipped in 0.7.0 |
 | [2](#2-heavier-models-for-cards-with-a-lot-of-memory) | Heavier models for cards with a lot of memory | Models | 2026-12-11, Reddit | New |
 | [3](#3-a-background-mode-that-leaves-room-for-other-programs) | A background mode that leaves room for other programs | Graphics cards | 2026-12-11, Reddit | New |
 | [4](#4-a-flatpak-for-linux) | A Flatpak for Linux | Linux | 2026-12-11 | Planned |
@@ -20,10 +20,10 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 | [6](#6-remove-dust-and-scratches-from-film-scans) | Remove dust and scratches from film scans | Restoration | 2026-12-12, [GitHub #13](https://github.com/juansebsol/re-pixel/issues/13) | Shipped in 0.5.0 |
 | [7](#7-keep-the-original-files-date) | Keep the original file's date | Export | 2026-12-14, [GitHub #19](https://github.com/juansebsol/re-pixel/issues/19) | Shipped in 0.6.0 |
 | [8](#8-cuda-on-nvidia-graphics-cards) | CUDA on NVIDIA graphics cards | Graphics cards | 2026-12-13, [GitHub #16](https://github.com/juansebsol/re-pixel/issues/16) | New |
-| [9](#9-save-settings-as-named-presets) | Save settings as named presets | Settings | 2026-12-20 | In progress |
+| [9](#9-save-settings-as-named-presets) | Save settings as named presets | Settings | 2026-12-20 | Shipped in 0.7.0 |
 | [10](#10-an-appimage-for-linux) | An AppImage for Linux | Linux | 2026-12-18, [GitHub #29](https://github.com/juansebsol/re-pixel/issues/29) | New |
-| [11](#11-the-interface-in-other-languages) | The interface in other languages | Interface | 2026-12-27, [GitHub #57](https://github.com/juansebsol/re-pixel/issues/57) | In progress |
-| [12](#12-open-heic-photos) | Open HEIC photos | Import | 2026-12-27, [GitHub #62](https://github.com/juansebsol/re-pixel/issues/62) | In progress |
+| [11](#11-the-interface-in-other-languages) | The interface in other languages | Interface | 2026-12-27, [GitHub #57](https://github.com/juansebsol/re-pixel/issues/57) | Shipped in 0.7.0 |
+| [12](#12-open-heic-photos) | Open HEIC photos | Import | 2026-12-27, [GitHub #62](https://github.com/juansebsol/re-pixel/issues/62) | Shipped in 0.7.0 |
 
 ## 1. Choose which graphics card runs the models
 
@@ -33,11 +33,10 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 - **Built:** a **Graphics card** list in Preferences → Models, and `repixel-cli models card NAME`
   ([GitHub #50](https://github.com/juansebsol/re-pixel/issues/50), [what changed](progress/2026-12-27-choose-graphics-card.md)).
   Automatic, the default, works as before. The window is drawn separately, so the choice does not move it.
-- **Still needed:** a test on a PC with two cards. Nobody on the project has one, so the person who asked could try a
-  test build.
+- **Still needed:** a test on a PC with two cards. Nobody on the project has one.
 - **Code:** `crates/upscale-burn/src/device.rs`, `crates/upscale-diffusion/src/device.rs` and
   `crates/inference/src/card_choice.rs`.
-- **Status:** In progress, for 0.7.0.
+- **Status:** Shipped in 0.7.0.
 
 ## 2. Heavier models for cards with a lot of memory
 
@@ -177,7 +176,7 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 - **Left out for now:** the export choices (format, quality, name suffix).
 - **Code:** `crates/engine/src/presets.rs` (the files) and `crates/engine/src/engine/presets.rs` (the commands),
   `crates/ui-egui/src/presets.rs` and `preset_field.rs`, and `apps/repixel-cli/src/main.rs`.
-- **Status:** In progress, for 0.7.0.
+- **Status:** Shipped in 0.7.0.
 
 ## 10. An AppImage for Linux
 
@@ -216,10 +215,9 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 - **Built:** a **Language** choice in Preferences → Interface, with Match System, English and Simplified Chinese
   ([what changed](progress/2026-12-28-interface-languages.md)). The translations are in this repository
   ([how to help](translations.md)).
-- **Still needed:** a check of the Chinese by someone who reads it, before a release offers it; then other languages, one
-  at a time.
+- **Still needed:** a check of the Chinese by someone who reads it, then other languages, one at a time.
 - **Code:** `crates/ui-egui/locales/`, `crates/ui-egui/src/tr.rs` and `messages.rs`.
-- **Status:** In progress, for 0.7.0.
+- **Status:** Shipped in 0.7.0.
 
 ## 12. Open HEIC photos
 
@@ -231,7 +229,7 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 - **Not opened:** 4:2:2 and 4:4:4 photos (some Canon and Sony cameras), HDR photos in HLG or PQ, and AVIF.
 - **Still needed:** a try on Windows and Linux. A photo straight from an iPhone works on a Mac.
 - **Code:** `crates/image-io/src/heic.rs`.
-- **Status:** In progress, for 0.7.0.
+- **Status:** Shipped in 0.7.0.
 
 ## Adding a request
 

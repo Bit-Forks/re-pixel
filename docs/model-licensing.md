@@ -1,7 +1,7 @@
 # Model licensing
 
 Status of every model RePixel offers or considers, as checked on 2026-11-24; rows added or checked later say so. RePixel
-offers ten of them as downloads (below). None meets every item of the checklist in
+offers eleven of them as downloads (below). None meets every item of the checklist in
 [model-support.md](model-support.md) yet, and the code licence of a repository says nothing on its own about the
 weights.
 

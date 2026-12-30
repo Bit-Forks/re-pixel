@@ -1,6 +1,6 @@
 # Model support
 
-RePixel offers ten models: seven that enlarge and three that restore. Each is its own tool of the shared client,
+RePixel offers eleven models: eight that enlarge and three that restore. Each is its own tool of the shared client,
 downloaded from its publisher and installed on its own ([model-licensing.md](model-licensing.md)). Until a model is
 installed RePixel reports it as unavailable, with the shared client's reason.
 

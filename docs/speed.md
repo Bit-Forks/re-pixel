@@ -8,15 +8,15 @@ How long each model takes now, and how long it took before and after each change
   times by Text.
 - **Loading** happens once, before the first picture. It is not part of the other times.
 
-## Current speed (0.6.0)
+## Current speed (0.7.0)
 
 | Model | Computer | Time | Loading, once |
 |---|---|---|---|
 | Fine detail | M5 Pro | 11.9 s a tile | about 16 s |
 | Fine detail | RTX 3070 | 45 s a tile (measured 2026-12-11) | about 37 s |
-| Fine detail, light version (not released yet) | M5 Pro | 11.1 s a tile | about 14 s |
-| Remove dust and scratches | M5 Pro | 16.8 s a tile | about 22 s |
-| Colorize | M5 Pro | 16.9 s a picture | about 21 s |
+| Fine detail, light version | M5 Pro | 11.1 s a tile | about 14 s |
+| Remove dust and scratches | M5 Pro | 17.0 s a tile | about 22 s |
+| Colorize | M5 Pro | 16.8 s a picture | about 21 s |
 | Colorize | RTX 3070 | 180–219 s a picture, loading included (2026-12-25) | |
 | General | M5 Pro | 2.0 s for the whole photo | about 3 s |
 | Art | M5 Pro | 1.3 s for the whole photo | about 3 s |
@@ -27,15 +27,18 @@ How long each model takes now, and how long it took before and after each change
 | Faces, with General | M5 Pro | 0.8 s for the part, one face | about 22 s |
 | Compression repair, with General | M5 Pro | 1.8 s for the part | about 10 s |
 
+The M5 Pro times are from 2026-12-26 to 28. The changes after them (pull requests 70 and 72) do not change what the models
+calculate on a Mac.
+
 ## Before and after each change
 
 Newest first. **Before** is RePixel without the change, **after** is with it.
 
 | Change | Released in | Model | Computer | Before | After | Difference |
 |---|---|---|---|---|---|---|
-| No leftovers of the pieces on a Mac ([note](progress/2026-12-28-mac-slowdown.md)) | not yet | Remove dust and scratches | M5 Pro | 17.9 s | 17.0 s | **0.9 s faster** (5%), as in 0.6.0 |
+| No leftovers of the pieces on a Mac ([note](progress/2026-12-28-mac-slowdown.md)) | 0.7.0 | Remove dust and scratches | M5 Pro | 17.9 s | 17.0 s | **0.9 s faster** (5%), as in 0.6.0 |
 | | | Colorize | M5 Pro | 17.8 s | 16.8 s | **1.0 s faster** (5%), as in 0.6.0 |
-| Shorter pieces of work, for Windows ([PR 56](https://github.com/juansebsol/re-pixel/pull/56)) | not yet | Fine detail | M5 Pro | 12.7 s | 12.7 s | none |
+| Shorter pieces of work, for Windows ([PR 56](https://github.com/juansebsol/re-pixel/pull/56)) | 0.7.0 | Fine detail | M5 Pro | 12.7 s | 12.7 s | none |
 | | | Remove dust and scratches | M5 Pro | 16.8 s | 17.9 s | **1.1 s slower** (7%) |
 | | | Colorize | M5 Pro | 16.9 s | 17.8 s | **0.9 s slower** (5%) |
 | | | Fine detail | RTX 3070 | 45 s | not measured yet | |
@@ -45,7 +48,7 @@ PR 56 was not meant to change anything on a Mac, but two leftovers of the pieces
 norm worked out twice. The change above it takes them away. Fine detail was first listed here as 0.4 s slower; timed again,
 old and new taking turns, it is not.
 
-The models without a line are as fast on the M5 Pro in `main` (`3a6a815`) as in 0.6.0: General, Art, Photo and its faster
+The models without a line are as fast on the M5 Pro after PR 56 (`3a6a815`) as in 0.6.0: General, Art, Photo and its faster
 version, Web photo, Text, Faces and Compression repair.
 
 ## How to add a change
@@ -71,8 +74,8 @@ different code, so a change can slow down one and not the other.
 
 ## Not measured yet
 
-On the RTX 3070: every model but Fine detail and Colorize, and `main` since 0.6.0. Older measurements, on other pictures and
-computers, are in [hardware-support.md](hardware-support.md).
+On the RTX 3070: Fine detail and Colorize in 0.7.0, and every other model in any version. Older measurements, on other pictures
+and computers, are in [hardware-support.md](hardware-support.md).
 
 ## Computers
 

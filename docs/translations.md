@@ -6,7 +6,7 @@ Match System (the default), English, or one of the languages below. A text witho
 
 | Language | Folder | Offered | Checked by someone who reads it |
 |---|---|---|---|
-| Simplified Chinese | `zh-hans` | yes | not yet; needed before the next release |
+| Simplified Chinese | `zh-hans` | yes, since 0.7.0 | not yet; corrections are welcome |
 
 ## Where the texts are
 
