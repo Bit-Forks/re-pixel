@@ -9867,6 +9867,7 @@ version = "0.7.0"
 dependencies = [
  "burn",
  "candle-core",
+ "candle-metal-kernels",
  "candle-nn",
  "craft",
  "craft-ai-core",
@@ -9875,6 +9876,7 @@ dependencies = [
  "cubecl-environment",
  "cubecl-wgpu",
  "log",
+ "objc2-metal 0.3.2",
  "serde",
  "serde_json",
  "tempfile",

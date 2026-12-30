@@ -368,6 +368,36 @@ turns with the VAE, in the same short pieces of work, as the full version does. 
 In the app it is Fine detail's light version, not a model of its own: one name in the list, and the choice in the download window
 ([progress](../progress/2026-12-26-fine-detail-light.md)).
 
+## On a Mac: RePixel's own shaders
+
+Since 2026-12-29 the transformer on Candle uses shaders of RePixel's own (`src/metal.rs`), in two sets. They run as Candle
+custom operations, without `unsafe` and without a change to Candle.
+
+- **The joined steps**, on any Apple silicon. The layer norm with its shift and scale, the residual with its gate and bias,
+  and the RMS norm with the rotary positions each take one pass. Candle needs several, with a conversion before and after.
+- **The matrix units**, on an M5 or later with macOS 26.2 or later. These are units in the graphics cores made for matrix
+  products (Apple's name: Neural Accelerators), reached through Metal 4's tensor operations. The blocks' linear layers and
+  the attention run on them.
+
+How they work:
+
+- **Which computer uses what** is settled as the model is loaded. The chip has to be of the family `Apple7` (M1) for the
+  joined steps and `Apple10` (M5) for the matrix units, and macOS has to compile the shaders. Otherwise Candle does that
+  part as before. The model has to have the published widths too, which the shaders are written for.
+- **The weights stay 8-bit** in memory. A layer is unpacked to f16 just before its product, in about 0.5 ms. In f16 the
+  product is as exact as Candle's own 8-bit one; in BF16 it is about ten times less exact.
+- **Attention** goes over the keys 64 at a time and works the softmax out on the way: each query keeps its largest score so
+  far and scales down what it has gathered when a larger one comes. No table of all scores is kept.
+- **The light version's attention** reads each query's 31 × 31 tokens straight from the grid, a row at a time. In chunks,
+  Candle copies the keys and values about 12 times over; that was why the light version was hardly faster than the full one.
+- **A wait for the card every 5 blocks**, not after each. After a wait, the next block has to ask for its memory again.
+  Progress is told and Cancel takes effect at these waits.
+
+What did not help: waits further apart, and the light version's chunks in a single call to Candle's
+attention.
+
+The measurements are in the [progress note](../progress/2026-12-29-fine-detail-faster-on-a-mac.md).
+
 ## How it fits RePixel
 
 - **A model of its own in the panel's list**, under a name in our own words (never the model's or the publisher's name

@@ -31,6 +31,10 @@ thiserror = { workspace = true }
 candle-core = { version = "=0.11.1", default-features = false, features = ["metal"] }
 candle-nn = { version = "=0.11.1", default-features = false, features = ["metal"] }
 burn = { version = "=0.22.1", default-features = false, features = ["std", "wgpu", "autotune", "fusion", "metal"] }
+# RePixel's own shaders run through Candle's Metal layer (src/metal.rs), at the versions Candle takes; `objc2-metal` for the
+# chip's family and the sizes of a run.
+candle-metal-kernels = "=0.11.1"
+objc2-metal = "=0.3.2"
 
 [dev-dependencies]
 tempfile = { workspace = true }

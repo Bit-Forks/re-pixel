@@ -19,22 +19,34 @@
 //! Like the publisher's pipeline, residuals and modulation run in f32 and each result is rounded to BF16. The blocks'
 //! linear layers are quantized to 8 bits (Q8_0) as the file is read: 22 s a tile against 20 s in BF16 on an M4, in
 //! about half the memory, within 1.1 levels of BF16 on average (docs/design/kandinsky-imagesr.md).
+//!
+//! On a Mac, RePixel's own shaders ([`crate::metal`]) take the parts of a block they can do faster than Candle, as far as the
+//! chip and macOS allow.
 
 use crate::config::{BRIDGE_BLOCK, Config, LATENT_CHANNELS};
+use crate::metal::{self, Steps, Units};
 use crate::neighborhood::{Chunk, Neighborhood};
-use crate::quantize::Q8_BLOCK_BYTES;
+use crate::quantize::{self, Q8_BLOCK_BYTES};
 use crate::weights::{Dtype, Weights, WeightsError};
-use crate::{Fault, LoadError};
+use crate::{Fault, LoadError, MacShaders};
 use candle_core::quantized::{GgmlDType, QMatMul, QTensor, ggml_file};
 use candle_core::{DType, Device, Module, Tensor};
+use std::sync::Arc;
 
 /// The epsilon of the modulated layer norms.
 const LAYER_NORM_EPS: f64 = 1e-5;
+
+/// The blocks between two waits for the card with RePixel's shaders; Candle's own way waits after each. A wait gives back
+/// memory that the next block asks for again, which takes time, and the most memory held is the same either way. Progress
+/// is told at a wait and Cancel takes effect there, so they are not further apart than this.
+const BLOCKS_A_WAIT: usize = 5;
 
 /// A linear layer, `y = x Wᵀ + b`.
 enum Linear {
     /// 8-bit weights through Candle's quantized product, which takes and gives f32; the bias in f32.
     Quantized { matmul: QMatMul, bias: Option<Tensor> },
+    /// The same 8-bit weights, as the bytes of their blocks, through the matrix units; the bias in f32.
+    OnUnits { packed: Tensor, bias: Option<Tensor>, units: Arc<Units> },
     /// Weights as stored (BF16 or f32).
     Plain(candle_nn::Linear),
 }
@@ -51,7 +63,16 @@ impl Linear {
                 };
                 y.to_dtype(DType::BF16)
             }
+            Linear::OnUnits { packed, bias, units } => units.product(x, packed, bias.as_ref(), false),
             Linear::Plain(l) => l.forward(x),
+        }
+    }
+
+    /// [`Linear::forward`], then a GELU.
+    fn forward_gelu(&self, x: &Tensor) -> candle_core::Result<Tensor> {
+        match self {
+            Linear::OnUnits { packed, bias: None, units } => units.product(x, packed, None, true),
+            layer => layer.forward(x)?.gelu_erf(),
         }
     }
 }
@@ -126,6 +147,9 @@ pub(crate) struct Transformer {
     head: usize,
     latent: usize,
     device: Device,
+    /// RePixel's own shaders, where this computer runs them.
+    steps: Option<Steps>,
+    units: Option<Arc<Units>>,
 }
 
 /// The tensor's bytes as a Candle tensor on the processor.
@@ -154,6 +178,8 @@ struct Reader<'a> {
     weights: &'a mut Weights,
     device: &'a Device,
     quantize: bool,
+    /// The blocks' 8-bit layers go through these where the computer has them.
+    units: Option<Arc<Units>>,
 }
 
 impl Reader<'_> {
@@ -173,11 +199,16 @@ impl Reader<'_> {
             return self.packed(&name, prefix, input, output, bias, kind);
         }
         let (dtype, bytes) = self.weights.bytes(&name, &[output, input])?;
+        // Q8_0 packs 32 values with one scale, so the input width must divide into 32s.
+        let to_8_bits = kind == Kind::Block && self.quantize && input.is_multiple_of(32);
+        if let Some(units) = self.units.clone().filter(|_| to_8_bits) {
+            let packed = quantize::q8_0(dtype, &bytes, &[output, input])?;
+            return self.on_units(units, &packed, prefix, input, output, bias);
+        }
         let weight = host(dtype, &bytes, &[output, input])?;
         drop(bytes);
         let bias = if bias { Some(self.tensor(&format!("{prefix}.bias"), &[output])?) } else { None };
-        // Q8_0 packs 32 values with one scale, so the input width must divide into 32s.
-        if kind == Kind::Block && self.quantize && input.is_multiple_of(32) {
+        if to_8_bits {
             let q = QTensor::quantize_onto(&weight, GgmlDType::Q8_0, self.device)?;
             let bias = bias.map(|b| b.to_dtype(DType::F32)).transpose()?;
             return Ok(Linear::Quantized { matmul: QMatMul::from_qtensor(q)?, bias });
@@ -197,9 +228,19 @@ impl Reader<'_> {
         // The shape check makes the bytes exactly the blocks of an `output × input` weight, which Candle reads as
         // they are.
         let (_, bytes) = self.weights.bytes(name, &[output, input / 32 * Q8_BLOCK_BYTES])?;
+        if let Some(units) = self.units.clone() {
+            return self.on_units(units, &bytes, prefix, input, output, bias);
+        }
         let q = ggml_file::qtensor_from_ggml(GgmlDType::Q8_0, &bytes, vec![output, input], self.device)?;
         let bias = if bias { Some(self.tensor(&format!("{prefix}.bias"), &[output])?.to_dtype(DType::F32)?) } else { None };
         Ok(Linear::Quantized { matmul: QMatMul::from_qtensor(q)?, bias })
+    }
+
+    /// A linear layer from the Q8_0 blocks `packed`, for the matrix units.
+    fn on_units(&mut self, units: Arc<Units>, packed: &[u8], prefix: &str, input: usize, output: usize, bias: bool) -> Result<Linear, LoadError> {
+        let packed = host(Dtype::U8, packed, &[output, input / 32 * Q8_BLOCK_BYTES])?.to_device(self.device)?;
+        let bias = if bias { Some(self.f32(&format!("{prefix}.bias"), &[output])?) } else { None };
+        Ok(Linear::OnUnits { packed, bias, units })
     }
 }
 
@@ -220,14 +261,17 @@ impl Windows {
 }
 
 impl Transformer {
-    /// Reads the network from `weights`, checking every name and shape against `config`.
-    pub(crate) fn load(weights: &mut Weights, config: &Config, device: &Device, quantize: bool) -> Result<Transformer, LoadError> {
+    /// Reads the network from `weights`, checking every name and shape against `config`. It uses RePixel's own shaders up to
+    /// `shaders`, as far as this computer runs them.
+    pub(crate) fn load(weights: &mut Weights, config: &Config, device: &Device, quantize: bool, shaders: MacShaders) -> Result<Transformer, LoadError> {
         let width = config.model_dim;
         let head = config.head_dim();
         let light = config.is_light();
         let timesteps = config.baked_timesteps.len();
         let patch = LATENT_CHANNELS * 4;
-        let mut r = Reader { weights, device, quantize };
+        // The matrix units take the blocks' layers in 8 bits only.
+        let (steps, units) = metal::load(device, config, if quantize { shaders } else { shaders.min(MacShaders::Joined) });
+        let mut r = Reader { weights, device, quantize, units: units.clone() };
         let mut blocks = Vec::with_capacity(config.num_visual_blocks);
         for i in 0..config.num_visual_blocks {
             let p = format!("visual_transformer_blocks.{i}");
@@ -292,7 +336,18 @@ impl Transformer {
             head,
             latent: config.baked_latent_size,
             device: device.clone(),
+            steps,
+            units,
         })
+    }
+
+    /// The shaders in use.
+    pub(crate) fn shaders(&self) -> MacShaders {
+        match (&self.steps, &self.units) {
+            (_, Some(_)) => MacShaders::MatrixUnits,
+            (Some(_), None) => MacShaders::Joined,
+            (None, None) => MacShaders::Candle,
+        }
     }
 
     fn tokens(&self) -> usize {
@@ -301,28 +356,58 @@ impl Transformer {
 
     /// `layer_norm(x) · (scale + 1) + shift` in f32, rounded to BF16.
     fn modulate(&self, x: &Tensor, shift: &Tensor, scale: &Tensor) -> candle_core::Result<Tensor> {
+        if let Some(steps) = &self.steps {
+            return steps.modulate(x, shift, scale);
+        }
         let normed = candle_nn::ops::layer_norm(&x.to_dtype(DType::F32)?, &self.ones, &self.zeros, LAYER_NORM_EPS as f32)?;
         normed.broadcast_mul(&(scale + 1.0)?)?.broadcast_add(shift)?.to_dtype(DType::BF16)
     }
 
-    /// `x + gate · y` in f32, in the type blocks pass on.
-    fn residual(&self, x: &Tensor, y: &Tensor, gate: &Tensor) -> candle_core::Result<Tensor> {
-        x.to_dtype(DType::F32)?.add(&y.to_dtype(DType::F32)?.broadcast_mul(gate)?)?.to_dtype(self.carried)
+    /// `x + gate · y`, then `+ bias`, each in f32 and rounded to the type blocks pass on.
+    fn residual(&self, x: &Tensor, y: &Tensor, gate: &Tensor, bias: Option<&Tensor>) -> candle_core::Result<Tensor> {
+        if let Some(steps) = &self.steps {
+            return steps.residual(x, y, gate, bias);
+        }
+        let x = x.to_dtype(DType::F32)?.add(&y.to_dtype(DType::F32)?.broadcast_mul(gate)?)?.to_dtype(self.carried)?;
+        match bias {
+            Some(bias) => x.to_dtype(DType::F32)?.broadcast_add(bias)?.to_dtype(self.carried),
+            None => Ok(x),
+        }
     }
 
-    /// `[1, tokens, heads × head]` to `[1, heads, tokens, head]`; queries and keys RMS-normed and rotated.
-    fn heads(&self, x: &Tensor, norm: Option<&Tensor>) -> candle_core::Result<Tensor> {
+    /// `[1, tokens, heads × head]` to `[1, heads, tokens, head]`.
+    fn heads(&self, x: &Tensor) -> candle_core::Result<Tensor> {
+        x.reshape((1, self.tokens(), x.dim(2)? / self.head, self.head))?.transpose(1, 2)?.contiguous()
+    }
+
+    /// Queries or keys, `[1, tokens, heads × head]`, RMS-normed and rotated, as `[1, heads, tokens, head]`.
+    fn turn(&self, x: &Tensor, norm: &Tensor) -> candle_core::Result<Tensor> {
+        if let Some(steps) = &self.steps {
+            return steps.turn(x, norm, &self.cos, &self.sin);
+        }
         let x = x.reshape((1, self.tokens(), x.dim(2)? / self.head, self.head))?;
-        let Some(norm) = norm else { return x.transpose(1, 2)?.contiguous() };
         let x = candle_nn::ops::rms_norm(&x.to_dtype(DType::F32)?.contiguous()?, norm, f32::EPSILON)?.to_dtype(DType::BF16)?;
         let x = x.transpose(1, 2)?.contiguous()?.to_dtype(DType::F32)?;
         candle_nn::rotary_emb::rope_i(&x, &self.cos, &self.sin)?.to_dtype(DType::BF16)
     }
 
-    /// Attention, `[1, heads, tokens, head]` each: over the whole tile, or over each token's neighbourhood.
+    /// Attention over the whole tile, or over each token's neighbourhood: `q` and `k` `[1, heads, tokens, head]`, `v` and
+    /// the result `[1, tokens, heads × head]`.
     fn attention(&self, q: &Tensor, k: &Tensor, v: &Tensor) -> candle_core::Result<Tensor> {
+        if let Some(units) = &self.units {
+            return units.attend(q, k, v, self.windows.is_some());
+        }
         let scale = 1.0 / (self.head as f32).sqrt();
-        let Some(windows) = &self.windows else { return candle_nn::ops::sdpa(q, k, v, None, false, scale, 1.0) };
+        let v = self.heads(v)?;
+        let y = match &self.windows {
+            Some(windows) => self.near(windows, q, k, &v, scale)?,
+            None => candle_nn::ops::sdpa(q, k, &v, None, false, scale, 1.0)?,
+        };
+        y.transpose(1, 2)?.contiguous()?.reshape((1, self.tokens(), ()))
+    }
+
+    /// Attention over each token's neighbourhood, `[1, heads, tokens, head]` each, a chunk of the grid at a time.
+    fn near(&self, windows: &Windows, q: &Tensor, k: &Tensor, v: &Tensor, scale: f32) -> candle_core::Result<Tensor> {
         let (g, heads) = (self.latent / 2, q.dim(1)?);
         let on_the_grid = |x: &Tensor| x.reshape((heads, g, g, self.head));
         let (q, k, v) = (on_the_grid(q)?, on_the_grid(k)?, on_the_grid(v)?);
@@ -360,25 +445,21 @@ impl Transformer {
         let part = |j: usize| m.narrow(0, j * w, w)?.reshape((1, 1, w));
         let h = self.modulate(x, &part(0)?, &part(1)?)?;
         let [q, k, v] = b.projections.forward(&h)?;
-        let q = self.heads(&q, Some(&b.query_norm))?;
-        let k = self.heads(&k, Some(&b.key_norm))?;
-        let v = self.heads(&v, None)?;
-        let a = self.attention(&q, &k, &v)?;
-        let a = b.out.forward(&a.transpose(1, 2)?.contiguous()?.reshape((1, self.tokens(), ()))?)?;
-        let x = self.residual(x, &a, &part(2)?)?;
-        let x = x.to_dtype(DType::F32)?.broadcast_add(&b.bias.get(row)?.reshape((1, 1, w))?)?.to_dtype(self.carried)?;
+        let a = self.attention(&self.turn(&q, &b.query_norm)?, &self.turn(&k, &b.key_norm)?, &v)?;
+        let x = self.residual(x, &b.out.forward(&a)?, &part(2)?, Some(&b.bias.get(row)?.reshape((1, 1, w))?))?;
         let h = self.modulate(&x, &part(3)?, &part(4)?)?;
-        let f = b.ff_out.forward(&b.ff_in.forward(&h)?.gelu_erf()?)?;
-        self.residual(&x, &f, &part(5)?)
+        let f = b.ff_out.forward(&b.ff_in.forward_gelu(&h)?)?;
+        self.residual(&x, &f, &part(5)?, None)
     }
 
     /// The velocity for a scaled latent `[16 × L × L]` (channel-major) at table row `row`, as `[16 × L × L]`.
-    /// `stop` is asked between blocks; `progress` hears each finished block.
+    /// `stop` is asked between blocks; `progress` hears how many blocks are finished.
     pub(crate) fn velocity(&self, latent: &[f32], row: usize, stop: &dyn Fn() -> bool, progress: &dyn Fn(usize, usize)) -> Result<Vec<f32>, Fault> {
         let (l, g) = (self.latent, self.latent / 2);
         let x = Tensor::from_slice(latent, (1, LATENT_CHANNELS, l, l), &self.device)?.to_dtype(DType::BF16)?.permute((0, 2, 3, 1))?;
         let x = x.reshape((1, g, 2, g, 2, LATENT_CHANNELS))?.permute((0, 1, 3, 2, 4, 5))?.contiguous()?.reshape((1, g * g, 4 * LATENT_CHANNELS))?;
         let mut x = self.embed.forward(&x)?.to_dtype(self.carried)?;
+        let a_wait = if self.steps.is_some() { BLOCKS_A_WAIT } else { 1 };
         for (i, b) in self.blocks.iter().enumerate() {
             if stop() {
                 return Err(Fault::Cancelled);
@@ -389,8 +470,10 @@ impl Transformer {
             }
             x = self.block(b, &x, row)?;
             // Drains the queue: Candle's Metal pool frees nothing until it is drained.
-            self.device.synchronize()?;
-            progress(i + 1, self.blocks.len());
+            if (i + 1).is_multiple_of(a_wait) || i + 1 == self.blocks.len() {
+                self.device.synchronize()?;
+                progress(i + 1, self.blocks.len());
+            }
         }
         let te = self.time_embed.get(row)?.unsqueeze(0)?;
         let m = self.out_modulation.forward(&candle_nn::ops::silu(&te)?)?;

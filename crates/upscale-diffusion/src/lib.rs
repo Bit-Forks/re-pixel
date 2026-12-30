@@ -10,6 +10,9 @@
 //! - The transformer runs on Candle's Metal kernels with its blocks in 8 bits: read from RePixel's converted file
 //!   ([`quantize_transformer`], 4.2 GB) or quantized as the publisher's BF16 file (7.9 GB) is read. The VAE runs on
 //!   Burn (native Metal shaders), the encoder in f32 and the decoder in f16. Graphics card only, on a Mac.
+//! - RePixel's own shaders do much of the transformer's work on a Mac ([`MacShaders`]): on an M5 or later its matrix
+//!   products and attention too, on the chip's matrix units. `REPIXEL_FINE_DETAIL_SHADERS=joined` or `candle` leaves them
+//!   out, for comparing.
 //! - Off the Mac the transformer runs on Burn instead ([`TransformerEngine::Burn`]), from the same 8-bit weights, for
 //!   graphics cards Candle cannot use; Macs keep Candle, which is a little faster there. Off the Mac the transformer
 //!   takes turns with the VAE on the card ([`Turns`]): it goes to the card a block at a time, and the VAE makes its
@@ -37,6 +40,8 @@ mod config;
 mod device;
 mod gguf;
 mod klein;
+#[cfg_attr(not(target_os = "macos"), path = "metal_elsewhere.rs")]
+mod metal;
 mod neighborhood;
 mod pieces;
 mod quantize;
@@ -57,7 +62,7 @@ pub use klein::{
 pub use quantize::{Q8_FORMAT, quantize_transformer};
 pub use resize::bicubic;
 pub use runner::{
-    DiffusionRunner, GraphicsCard, LoadedDiffusion, TransformerEngine, Turns, graphics_card, graphics_card_answers, graphics_card_is_integrated,
+    DiffusionRunner, GraphicsCard, LoadedDiffusion, MacShaders, TransformerEngine, Turns, graphics_card, graphics_card_answers, graphics_card_is_integrated,
     use_graphics_card,
 };
 pub use version::Version;

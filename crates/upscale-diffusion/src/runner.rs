@@ -257,6 +257,30 @@ impl TransformerEngine {
     }
 }
 
+/// How much of the transformer on Candle runs through RePixel's own shaders on a Mac; each takes in the one before. The
+/// picture is the same up to rounding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MacShaders {
+    /// None: every step is Candle's.
+    Candle,
+    /// The norms, residuals and rotary positions, each in one pass: on any Apple silicon.
+    Joined,
+    /// Also the matrix products and the attention, on the matrix units in the graphics cores: an M5 or later with macOS
+    /// 26.2 or later.
+    MatrixUnits,
+}
+
+impl MacShaders {
+    /// All that this computer runs. `REPIXEL_FINE_DETAIL_SHADERS` set to `candle` or `joined` stops there, for comparing.
+    pub fn from_env() -> MacShaders {
+        match std::env::var("REPIXEL_FINE_DETAIL_SHADERS").as_deref() {
+            Ok("candle") => MacShaders::Candle,
+            Ok("joined") => MacShaders::Joined,
+            _ => MacShaders::MatrixUnits,
+        }
+    }
+}
+
 /// Whether the transformer on Burn takes turns with the VAE on the graphics card.
 ///
 /// Loaded, the 8-bit transformer holds about 4.9 GB of a card, and the VAE needs about 3 GB more to encode or decode
@@ -410,6 +434,16 @@ impl LoadedDiffusion {
     /// As [`LoadedDiffusion::load_on`], with `turns` saying whether the transformer on Burn takes turns with the VAE
     /// on the card. On Candle (Metal, whose card shares the system's memory) the transformer always stays.
     pub fn load_taking_turns(transformer: &Path, quantize: bool, engine: TransformerEngine, turns: Turns) -> Result<Self, AiError> {
+        Self::load_as(transformer, quantize, engine, turns, MacShaders::from_env())
+    }
+
+    /// The model on Candle with RePixel's own shaders up to `shaders`, as far as this computer runs them
+    /// ([`LoadedDiffusion::shaders`] says).
+    pub fn load_with_shaders(transformer: &Path, quantize: bool, shaders: MacShaders) -> Result<Self, AiError> {
+        Self::load_as(transformer, quantize, TransformerEngine::Candle, Turns::Off, shaders)
+    }
+
+    fn load_as(transformer: &Path, quantize: bool, engine: TransformerEngine, turns: Turns, shaders: MacShaders) -> Result<Self, AiError> {
         let version = Version::of(transformer);
         let config = Config::read(&transformer.with_file_name(version.config_file())).map_err(|e| not_this_model(&e))?;
         if config.is_light() != (version == Version::Light) {
@@ -440,7 +474,7 @@ impl LoadedDiffusion {
             let bf16 = candle.is_some() || activations(&burn) == FloatDType::BF16;
             let network = match &candle {
                 Some(candle) => Network::Candle(Box::new(
-                    guarded(|| Transformer::load(&mut transformer_weights, &config, candle, quantize))
+                    guarded(|| Transformer::load(&mut transformer_weights, &config, candle, quantize, shaders))
                         .ok_or_else(|| card_failed(&burn, "loading the model"))??,
                 )),
                 None if turns == Turns::On => Network::Waiting(Box::new(HostTransformer::read(&mut transformer_weights, &config, quantize)?)),
@@ -466,6 +500,11 @@ impl LoadedDiffusion {
     /// The engine the transformer runs on.
     pub fn engine(&self) -> TransformerEngine {
         self.engine
+    }
+
+    /// RePixel's own shaders in use; [`MacShaders::Candle`] on Burn.
+    pub fn shaders(&self) -> MacShaders {
+        if let Network::Candle(t) = &self.transformer { t.shaders() } else { MacShaders::Candle }
     }
 
     /// Whether the transformer takes turns with the VAE on the card.
