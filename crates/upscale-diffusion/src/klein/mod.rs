@@ -17,6 +17,7 @@
 mod network;
 mod sampler;
 
+use crate::card_memory;
 use crate::device::device;
 use crate::gguf::Gguf;
 use crate::runner::{Lease, card_failed, file_name, graphics_card_answers, guarded, no_card, on_card, tile_in, tile_out};
@@ -232,6 +233,7 @@ impl LoadedKlein {
         let mut file = Gguf::open(&transformer).map_err(|e| not_this_model(&e))?;
         let mut vae_file = Weights::open(vae_path).map_err(|e| not_this_model(&e))?;
         let scale = scale(&mut vae_file).map_err(|e| not_this_model(&e))?;
+        card_memory::watch();
         if !graphics_card_answers() {
             return Err(no_card());
         }

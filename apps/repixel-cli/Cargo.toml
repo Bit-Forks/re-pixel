@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 clap = { workspace = true }
+log = { workspace = true }
 repixel-core = { workspace = true }
 repixel-engine = { workspace = true }
 repixel-inference = { workspace = true }

@@ -19,22 +19,26 @@ Measuring cards is not done. Windows has been released since 0.2.0.
 **Linux packages (2026-12-11).** Step 4 for Linux: [packaging/linux/](../../packaging/README.md) makes a `.tar.gz`, a
 `.deb` and an `.rpm` for x86_64 and aarch64 on Ubuntu 22.04, and [packages.yml](../../.github/workflows/packages.yml)
 installs the `.deb` with apt and the `.rpm` on Fedora, runs them and removes them, and puts them in the release draft
-with the Windows files. The window has run on one desktop, KDE on Wayland (issue #7); the models have not been
-measured on Linux.
+with the Windows files. The window has run on one desktop, KDE on Wayland (issue #7); the models had not been
+measured on Linux then. Fine detail, Remove dust and scratches and Colorize are offered there since 2026-12-28 and have run
+on an NVIDIA card ([measurements](../hardware-support.md#nvidia-tesla-t4-2026-12-29)).
 
 **Fine detail on Windows (2026-12-09).** Offered on a Windows PC whose graphics card has at least 8 GB of its own
 memory and which has at least 16 GB of memory; refused on other PCs with a sentence saying what is missing, and on
-Linux, where it has not been tested. Tested on one card, an NVIDIA RTX 3070 (8 GB)
+Linux, where it had not been tested then. Tested on one card, an NVIDIA RTX 3070 (8 GB)
 ([progress note](../progress/2026-12-09-fine-detail-on-pcs.md)). Since 2026-12-11 a card with 4 GB of its own is
 enough: the transformer goes to the card a block at a time and the VAE makes its large layers in strips
 ([progress note](../progress/2026-12-11-fine-detail-4gb-card.md)); no 4 GB card has been tried yet.
+
+**Fine detail, Remove dust and scratches and Colorize on Linux (2026-12-28).** Offered with the requirements of Windows
+([progress note](../progress/2026-12-28-linux-models.md)).
 
 The goal: Windows and Linux builds that work the same way as the Mac one.
 - **Windows:** an installer (`.msi`) and a portable `.zip`, for ordinary PCs (x64) and ARM laptops.
 - **Linux:** `.deb`, `.rpm` and `.tar.gz` packages.
 - **Models:** General, Web photo and Faces run on the graphics card where one answers, otherwise on the processor.
-  Fine detail runs on Burn there ([fine-detail-on-burn.md](fine-detail-on-burn.md)). It is offered on Windows PCs
-  that meet its requirements, said before anyone downloads it; on Linux once it has been tested there.
+  Fine detail runs on Burn there ([fine-detail-on-burn.md](fine-detail-on-burn.md)). It is offered on Windows and
+  Linux PCs that meet its requirements, said before anyone downloads it.
 
 ## What already works
 
@@ -62,7 +66,7 @@ VectorCraft use the same window, drawing, menus and file dialogs. Most of the ap
 | Where | What | Off a Mac today |
 |---|---|---|
 | [room.rs](../../crates/inference/src/room.rs) | reads the computer's memory with `sysctl` | unknown, so nothing is refused |
-| [inference lib.rs](../../crates/inference/src/lib.rs) `install_fine_detail_from` | Fine detail needs Metal | Windows: a card with 4 GB of its own and 16 GB of memory ([room.rs](../../crates/inference/src/room.rs), [card.rs](../../crates/inference/src/card.rs)); Linux: refused before the download |
+| [inference lib.rs](../../crates/inference/src/lib.rs) `install_fine_detail_from` | Fine detail needs Metal | a card with 4 GB of its own and 16 GB of memory ([room.rs](../../crates/inference/src/room.rs), [card.rs](../../crates/inference/src/card.rs)) |
 | `prefers_gpu`, `devices_for` | the graphics card is preferred, and called "Metal GPU" | the processor is preferred; the card is called "graphics card", Fine detail's too |
 | the runners' `gpu_vendors` | Apple only | none listed |
 | [packaging/macos/package.sh](../../packaging/macos/package.sh) | the only installer | no Windows or Linux package |
@@ -127,7 +131,7 @@ the documents say so.
 |---|---|---|
 | General | Burn on Metal (measured) | Burn on Vulkan or DirectX 12 once measured; processor otherwise |
 | Web photo, Faces | Burn on Metal (measured) | Burn on Vulkan or DirectX 12 once measured; no processor route, so they need a card |
-| Fine detail | Candle on Metal, 16 GB | Windows: Burn on Vulkan, the same 8-bit file, the transformer taking turns with the VAE on the card, a block at a time; a card with at least 4 GB of its own (8 GB until 2026-12-11) and 16 GB of memory, said in the download window and by `repixel-cli models download` before anything downloads; measured on an RTX 3070 only. Linux: refused until tested |
+| Fine detail | Candle on Metal, 16 GB | Burn on Vulkan, the same 8-bit file, the transformer taking turns with the VAE on the card, a block at a time; a card with at least 4 GB of its own (8 GB until 2026-12-11) and 16 GB of memory, said in the download window and by `repixel-cli models download` before anything downloads; measured on Windows on an RTX 3070 only; on Linux in community tests ([hardware-support.md](../hardware-support.md#fine-detail-on-linux)) |
 
 On the Mac, Burn's speed comes from its `metal` feature, native shaders instead of WGSL: 17 → 2 µs per pixel.
 The pinned Burn has a `vulkan` feature that does the same for Vulkan. Step 6 measures both on NVIDIA, AMD and Intel

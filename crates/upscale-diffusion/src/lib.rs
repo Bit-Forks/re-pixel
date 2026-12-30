@@ -14,8 +14,8 @@
 //!   graphics cards Candle cannot use; Macs keep Candle, which is a little faster there. Off the Mac the transformer
 //!   takes turns with the VAE on the card ([`Turns`]): it goes to the card a block at a time, and the VAE makes its
 //!   large layers in strips, so a card with 4 GB of its own is enough. Its activations are f32 there, since WGSL has no
-//!   bf16 ([`LoadedDiffusion::computes_in_bf16`]). RePixel offers the model on Windows PCs whose card has that much
-//!   (repixel-inference). `REPIXEL_FINE_DETAIL_ENGINE=burn` or `candle` picks an engine, for comparing them.
+//!   bf16 ([`LoadedDiffusion::computes_in_bf16`]). RePixel offers the model on Windows and Linux PCs whose card has
+//!   that much (repixel-inference). `REPIXEL_FINE_DETAIL_ENGINE=burn` or `candle` picks an engine, for comparing them.
 //! - The publisher's lighter version of the model ([`Version::Light`]) runs the same way from its own transformer file
 //!   and the same VAE, with half the weights in memory.
 //! - Every call into Burn and Candle is guarded: a GPU failure is an error a person can read, not a crash. Cancel is
@@ -32,6 +32,7 @@
 // No panic path in production code: malformed input reports an error (Craft house rules).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod card_memory;
 mod config;
 mod device;
 mod gguf;
@@ -47,6 +48,7 @@ mod vae;
 mod version;
 mod weights;
 
+pub use card_memory::{CARD_FULL, CARD_FULL_AND_LOST};
 pub use config::{DEFAULT_CREATIVITY, MAX_CREATIVITY, SCALES, timestep};
 pub use klein::{
     EDIT_PARAM, Edit, Instruction, Instructions, KLEIN_CAPABILITY, KLEIN_FILE, KLEIN_MODEL_ID, KLEIN_MODEL_LABEL, KLEIN_TILE, KLEIN_VAE_FILE, KleinRunner,
@@ -54,7 +56,10 @@ pub use klein::{
 };
 pub use quantize::{Q8_FORMAT, quantize_transformer};
 pub use resize::bicubic;
-pub use runner::{DiffusionRunner, GraphicsCard, LoadedDiffusion, TransformerEngine, Turns, graphics_card, graphics_card_answers, use_graphics_card};
+pub use runner::{
+    DiffusionRunner, GraphicsCard, LoadedDiffusion, TransformerEngine, Turns, graphics_card, graphics_card_answers, graphics_card_is_integrated,
+    use_graphics_card,
+};
 pub use version::Version;
 pub use weights::WeightsError;
 

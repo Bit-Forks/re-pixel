@@ -9680,6 +9680,7 @@ name = "repixel-cli"
 version = "0.6.0"
 dependencies = [
  "clap",
+ "log",
  "repixel-core",
  "repixel-engine",
  "repixel-image-io",
@@ -9854,6 +9855,7 @@ dependencies = [
  "craft-ai-features",
  "cubecl-environment",
  "cubecl-wgpu",
+ "log",
  "serde",
  "serde_json",
  "tempfile",

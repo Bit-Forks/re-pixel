@@ -21,8 +21,8 @@
       on one picture or a whole folder. Each model is downloaded from its publisher when you choose it.
     </p>
     <p>
-      The Linux version is a preview: its window has run on one desktop, and the models have not been measured on
-      Linux yet.
+      Most models need a graphics card. Fine detail, Remove dust and scratches and Colorize need one with at least 4 GB
+      of its own memory.
     </p>
   </description>
   <launchable type="desktop-id">io.github.juansebsol.repixel.desktop</launchable>

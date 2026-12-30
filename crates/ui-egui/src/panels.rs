@@ -249,7 +249,7 @@ fn creativity_words(tr: &crate::tr::Tr, level: u8) -> String {
 }
 
 /// What enlarging the selected image with the fine-detail model will take, in a line: "About 3 min · 4 tiles at
-/// about 40 s (typical on an Apple M4) and 1 min to prepare the model" (on a PC, typical on an RTX 3070). `None`
+/// about 40 s (typical on an Apple M4) and 1 min to prepare the model" (on a PC, typical on another card). `None`
 /// without an estimate.
 fn estimate_line(tr: &crate::tr::Tr, outcome: &Outcome) -> Option<String> {
     let Outcome::Estimate { tiles, seconds_per_tile, measured, setup_seconds, seconds, .. } = outcome else { return None };
@@ -258,6 +258,8 @@ fn estimate_line(tr: &crate::tr::Tr, outcome: &Outcome) -> Option<String> {
         tr.t("measured on this computer")
     } else if cfg!(target_os = "macos") {
         tr.t("typical on an Apple M4")
+    } else if cfg!(target_os = "linux") {
+        tr.t("typical on an RTX 3090 with Linux")
     } else {
         tr.t("typical on an RTX 3070")
     };

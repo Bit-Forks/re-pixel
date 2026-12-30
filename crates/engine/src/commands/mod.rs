@@ -186,7 +186,7 @@ pub enum Command {
     #[serde(rename = "models.install")]
     ModelsInstall { path: PathBuf },
     /// Downloads a model from its publisher and installs it, in the background. The face model's terms must be
-    /// accepted (`accept_terms`); `models.terms` shows every model's. On a Windows PC whose graphics card's memory
+    /// accepted (`accept_terms`); `models.terms` shows every model's. On a PC whose graphics card's memory
     /// cannot be read, the fine-detail model is refused unless the person says the card has enough and accepts the
     /// risk (`accept_unread_card`, only where `models.terms` reports `unread_card: "may_accept"`); it is remembered
     /// for that card.
@@ -287,15 +287,15 @@ pub enum DownloadModel {
     /// The compression-repair model (1xDeJPG RealPLKSR).
     Compression,
     /// The model that removes dust and scratches, and colorizes (FLUX.2 [klein] 4B in 4 bits, Apache-2.0; about 2.6 GB; a
-    /// Mac with 16 GB, or a Windows PC with 16 GB and a graphics card with 4 GB of its own).
+    /// Mac with 16 GB, or a Windows or Linux PC with 16 GB and a graphics card with 4 GB of its own).
     Dust,
     /// The face restorer (GFPGAN v1.4) with its face finder (YuNet).
     Faces,
     /// The fine-detail model (Kandinsky ImageSR 2.0, MIT; about 8.1 GB fetched, 4.2 GB kept; a Mac with 16 GB, or a
-    /// Windows PC with 16 GB and a graphics card with 4 GB of its own).
+    /// Windows or Linux PC with 16 GB and a graphics card with 4 GB of its own).
     FineDetail,
     /// The fine-detail model's light version (Kandinsky ImageSR 2.0 Flash, MIT; about 4.2 GB fetched, 2.2 GB kept; a Mac with
-    /// 16 GB, or a Windows PC with 8 GB and a graphics card with 4 GB of its own).
+    /// 16 GB, or a Windows or Linux PC with 8 GB and a graphics card with 4 GB of its own).
     FineDetailLight,
 }
 
@@ -476,7 +476,7 @@ pub const COMMANDS: &[CommandInfo] = &[
     },
     CommandInfo {
         id: "enhance.set_model",
-        summary: "Choose the model: general (small, fast, for slightly soft photos), photo, web_photo (recompressed web photos), art, text, or fine_detail (draws new detail; slow, a Mac with 16 GB, or a Windows PC with a 4 GB graphics card and 16 GB, or 8 GB for its light version)",
+        summary: "Choose the model: general (small, fast, for slightly soft photos), photo, web_photo (recompressed web photos), art, text, or fine_detail (draws new detail; slow, a Mac with 16 GB, or a Windows or Linux PC with a 4 GB graphics card and 16 GB, or 8 GB for its light version)",
         kind: CommandKind::Change,
         args: Some(r#"{"model": "general" | "photo" | "web_photo" | "art" | "text" | "fine_detail"}"#),
         needs_selection: false,
@@ -1003,14 +1003,17 @@ pub struct Needs {
     /// That card's own memory, where it can be read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub card_memory_here: Option<u64>,
+    /// Whether that card is built into the processor and shares the PC's memory, with none of its own for the model.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub card_shares_memory: bool,
     /// On a PC whose graphics card's memory cannot be read: whether the person may accept the risk, or already has.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unread_card: Option<UnreadCard>,
     /// Why it cannot be installed here, when it cannot; the download is refused with it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refusal: Option<String>,
-    /// What a tile of the result typically takes, in seconds: on an Apple M4 on a Mac, on an RTX 3070 on a PC, both timed with
-    /// the full version of Fine detail.
+    /// What a tile of the result typically takes, in seconds: on an Apple M4 on a Mac, on an RTX 3070 on Windows, on an RTX 3090 on
+    /// Linux, all timed with the full version of Fine detail.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seconds_per_tile: Option<f32>,
     /// What preparing the model adds to its first run after each start, in seconds.

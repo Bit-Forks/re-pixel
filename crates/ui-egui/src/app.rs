@@ -1517,6 +1517,10 @@ fn overview(ui: &mut Ui, tr: &Tr, offer: &Offer) {
                     let (icon, tone) = mark(short);
                     (icon, Some((format!("{card}: {}", tr.with(words, &whole_gb(here).to_string())), tone)))
                 }
+                (None, None) if needs.card_shares_memory => {
+                    let (icon, tone) = mark(true);
+                    (icon, Some((format!("{card}: {}", tr.t("shares the PC's memory")), tone)))
+                }
                 (None, None) => ("info", None),
             };
             Divider::horizontal().show(ui);
@@ -1536,11 +1540,13 @@ fn overview(ui: &mut Ui, tr: &Tr, offer: &Offer) {
         check_row(ui, icon, tr.t("Memory"), Some(tr.with("Needs {} GB", &wanted.to_string())), memory);
         if let Some(tile) = needs.seconds_per_tile {
             let speed = tr.with("About {} per 1024-pixel square", &crate::panels::duration_text(tr, tile));
-            let mut on = match (offer.model, cfg!(target_os = "macos")) {
-                (DownloadModel::FineDetailLight, true) => tr.t("Measured with the full version on an Apple M4"),
-                (DownloadModel::FineDetailLight, false) => tr.t("Measured with the full version on an RTX 3070"),
-                (_, true) => tr.t("Measured on an Apple M4"),
-                (_, false) => tr.t("Measured on an RTX 3070"),
+            let light = offer.model == DownloadModel::FineDetailLight;
+            let mut on = if cfg!(target_os = "macos") {
+                tr.t(if light { "Measured with the full version on an Apple M4" } else { "Measured on an Apple M4" })
+            } else if cfg!(target_os = "linux") {
+                tr.t(if light { "Measured with the full version on an RTX 3090 with Linux" } else { "Measured on an RTX 3090 with Linux" })
+            } else {
+                tr.t(if light { "Measured with the full version on an RTX 3070" } else { "Measured on an RTX 3070" })
             };
             if let Some(setup) = needs.setup_seconds {
                 on = tr.fill("{measured}; the first run takes {time} more", &[("measured", &on), ("time", &crate::panels::duration_text(tr, setup))]);
@@ -1607,6 +1613,9 @@ fn problems(tr: &Tr, needs: &repixel_engine::Needs, refusal: &str) -> (String, V
     }
     if needs.card_memory.zip(needs.card_memory_here).is_some_and(|(wanted, here)| whole_gb(here) < wanted >> 30) {
         reasons.push(tr.t("This graphics card has too little memory of its own."));
+    }
+    if needs.card_shares_memory {
+        reasons.push(tr.t("This graphics card has no memory of its own: it shares the PC's."));
     }
     if needs.memory_here.is_some_and(|here| whole_gb(here) < needs.memory >> 30) {
         reasons.push(tr.t("This computer has too little memory."));

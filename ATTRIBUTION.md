@@ -98,6 +98,11 @@ layout as the GFPGAN file itself shows it (checked against the file's own storag
 paper (Wang et al., arXiv 2107.10833) and as implied by the published weights' tensor names and shapes. It was
 written from that description; no upstream source code was copied.
 
+**Fine detail on Linux.** teepean first ran Fine detail on a Linux PC and measured it there, in
+[pull request 10](https://github.com/juansebsol/re-pixel/pull/10) (MIT OR Apache-2.0). Reading a card's memory at its place
+on the PCI bus, from `mem_info_vram_total` or `nvidia-smi` (`crates/inference/src/card.rs`), and offering Linux PCs what
+Windows PCs are offered follow that pull request.
+
 **Interface translations** (`crates/ui-egui/locales/`), MIT OR Apache-2.0:
 
 - `zh-hans/common.tsv` (Simplified Chinese): the words the Craft apps share, an unchanged copy from

@@ -106,6 +106,7 @@ mod tests {
             recommended: Some(recommended),
             card_memory: Some(4 << 30),
             card_memory_here: Some(8 << 30),
+            card_shares_memory: false,
             card: None,
             unread_card: None,
             seconds_per_tile: None,

@@ -773,6 +773,15 @@ fn with_the_general_model_installed_the_denoise_download_names_only_the_file_it_
     assert!(!shown.iter().any(|t| t == "realesr-general-x4v3.pth"), "not the model that is there already: {shown:?}");
 }
 
+/// The computer whose times the window shows before a model has run on this one.
+const TIMED_ON: &str = if cfg!(target_os = "macos") {
+    "an Apple M4"
+} else if cfg!(target_os = "linux") {
+    "an RTX 3090 with Linux"
+} else {
+    "an RTX 3070"
+};
+
 #[test]
 fn the_fine_detail_model_says_what_it_is_and_its_download_shows_what_it_needs_first() {
     let (mut fixture, app) = window_over(Services::standard(None).with_upscaler(Arc::new(Nearest)), None);
@@ -788,7 +797,7 @@ fn the_fine_detail_model_says_what_it_is_and_its_download_shows_what_it_needs_fi
     let row = |label: &str, needs: &str| shown.iter().any(|t| t == label) && shown.iter().any(|t| t == needs);
     let disk = |t: &String| t.starts_with("Needs ") && t.ends_with(" GB while installing");
     assert!(shown.iter().any(|t| t == "Disk space") && shown.iter().any(disk), "the disk it needs: {shown:?}");
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "linux")) {
         // A PC: its graphics card's own memory and the PC's.
         assert!(row("Graphics card", "Needs 4 GB of its own"), "the card it needs: {shown:?}");
     }
@@ -800,8 +809,7 @@ fn the_fine_detail_model_says_what_it_is_and_its_download_shows_what_it_needs_fi
     // The model is named under the title; what it is waits on its own tab.
     assert!(shown.iter().any(|t| t == name), "the model's name: {shown:?}");
     assert!(!shown.iter().any(|t| t == size), "its details are on their own tab: {shown:?}");
-    let measured_on = if cfg!(target_os = "macos") { "on an Apple M4" } else { "on an RTX 3070" };
-    assert!(shown.iter().any(|t| t.contains(measured_on)), "how long it takes: {shown:?}");
+    assert!(shown.iter().any(|t| t.contains(&format!("on {TIMED_ON}"))), "how long it takes: {shown:?}");
     assert!(!shown.iter().any(|t| t == "I accept these terms for my own use"), "its terms need no acceptance: {shown:?}");
     assert!(app.borrow().as_ref().is_some_and(|a| a.last_error().is_none() && a.engine().state().jobs.is_empty()), "nothing started");
     let details = fixture.by_label("Model details").expect("the window has a Model details tab");
@@ -826,8 +834,7 @@ fn fine_detail_sets_its_new_detail_by_keyboard_shows_its_time_first_and_says_its
     let fine = fixture.by_label("Fine detail").expect("the model is in the list");
     fixture.click(&fine).settle();
     let shown = texts(&fixture);
-    let typical = if cfg!(target_os = "macos") { "typical on an Apple M4" } else { "typical on an RTX 3070" };
-    assert!(shown.iter().any(|t| t.starts_with("About") && t.contains(typical)), "its time before it runs: {shown:?}");
+    assert!(shown.iter().any(|t| t.starts_with("About") && t.contains(&format!("typical on {TIMED_ON}"))), "its time before it runs: {shown:?}");
     // The strength is a named slider that the arrow keys move a level a press.
     let level = |app: &Shared| {
         let app = app.borrow();

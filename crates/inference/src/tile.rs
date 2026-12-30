@@ -2,7 +2,8 @@
 
 use craft::image_codecs::{self as codecs, ChannelLayout, EncodeOptions, Format, Image, PngCompression, SampleType};
 use craft_ai_client::Job;
-use craft_ai_core::{Event, JobState, Payload};
+use craft_ai_core::{AiError, Event, JobState, Payload};
+use repixel_upscale_diffusion::{CARD_FULL, CARD_FULL_AND_LOST};
 
 /// Encodes `w × h` RGB8 pixels as a PNG for a request.
 pub(crate) fn encode_rgb(rgb: Vec<u8>, w: u32, h: u32) -> Result<Vec<u8>, String> {
@@ -58,7 +59,7 @@ impl TileJob {
                 Some(png) => decode_rgb(&png),
                 None => TilePoll::Failed("The model finished without a picture.".to_owned()),
             },
-            JobState::Failed { error } => TilePoll::Failed(error.to_string()),
+            JobState::Failed { error } => TilePoll::Failed(in_words(error)),
             JobState::Cancelled => TilePoll::Cancelled,
         }
     }
@@ -67,6 +68,12 @@ impl TileJob {
     pub fn cancel(&self) {
         let _ = self.job.cancel();
     }
+}
+
+/// What a failed job tells a person. An error starts with its kind ("provider: "), except the sentences about the card's
+/// memory, which say all there is to say.
+fn in_words(error: AiError) -> String {
+    if [CARD_FULL, CARD_FULL_AND_LOST].contains(&error.message.as_str()) { error.message } else { error.to_string() }
 }
 
 fn decode_rgb(png: &[u8]) -> TilePoll {
