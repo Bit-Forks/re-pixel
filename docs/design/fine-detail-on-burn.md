@@ -156,7 +156,8 @@ each piece, so no piece keeps the card from drawing the desktop. More heads at o
 
 The last one is also a matter of safety. When the card refuses those 2 GB, cubecl 0.11.4 never leaves the mode it measures in, and from
 then on no memory of that stream is used twice. With 4 GB free, the second tile then ran out of memory. The kernels used before have the
-same trouble, but their smaller pieces got through.
+same trouble, but their smaller pieces got through. cubecl 0.12.0-pre.4 closes that mode after a failure too, which comes with Burn
+0.23.
 
 **One place decides.** `PcKernels::from_env` picks these kernels on Linux only. Windows takes the same route through WGSL and can be
 switched on there once it has been tested. Remove dust and scratches and Colorize use Burn's own kernels everywhere.

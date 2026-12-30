@@ -64,7 +64,7 @@ mistakes put in on purpose made them fail.
 
 A first version ran out of memory on the second tile with 4 GB free. When the card refuses cubecl 0.11.4 the 2 GB it measures memory
 with, cubecl stays in the mode it measures in, and no memory of that stream is used twice. The old kernels, and the other models on
-Burn, can meet the same. It is worth reporting to cubecl.
+Burn, can meet the same. cubecl fixed it in 0.12.0-pre.4, so it goes away with Burn 0.23.
 
 ## Tried and left out
 
