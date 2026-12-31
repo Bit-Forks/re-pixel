@@ -85,8 +85,8 @@ taken, so when a graphics driver ends the app the last line names the step. `RUS
 - Fine detail's transformer runs on Candle (Metal) on a Mac and on Burn elsewhere, from the same 8-bit weights
   ([design/fine-detail-on-burn.md](design/fine-detail-on-burn.md)). `REPIXEL_FINE_DETAIL_ENGINE=burn` or `candle`
   picks the engine, to compare the two; the app and `repixel-cli` both read it.
-- On Linux, Fine detail on Burn uses faster kernels
-  ([design/fine-detail-on-burn.md](design/fine-detail-on-burn.md#faster-kernels-on-linux)).
+- On Windows and Linux, Fine detail on Burn uses faster kernels
+  ([design/fine-detail-on-burn.md](design/fine-detail-on-burn.md#faster-kernels-on-windows-and-linux)).
   `REPIXEL_FINE_DETAIL_KERNELS=burn` leaves them out, and `fast` uses them on any system where Fine detail runs on Burn, to
   compare. `PcKernels::from_env` in `crates/upscale-diffusion/src/runner.rs` is the one place that decides.
   Remove dust and scratches and Colorize have the same switch of their own, `REPIXEL_DUST_KERNELS`

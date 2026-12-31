@@ -171,6 +171,27 @@ Auto shrank the crop to its real detail and ran a small first pass; since 2026-1
 - **Tried on this one card only.** No real card with 4 GB has been tried. The simulated card still ran at the
   RTX 3070's speed, and cards with 4 GB are older and slower.
 
+## Faster Fine detail on Windows (2026-12-31)
+
+Fine detail uses the [faster kernels](design/fine-detail-on-burn.md#faster-kernels-on-windows-and-linux) on Windows too. Measured on the
+RTX 3070 of the sections above, Windows 10, driver 566.03: `repixel-cli` at 4× on a 256-px crop of the sample, one tile a picture, four
+pictures a run, old and new kernels taking turns. GB here are 2³⁰ bytes.
+
+| | Before | Now |
+|---|---|---|
+| A tile | 45–46 s | 12 s |
+| The first tile, loading included, first run | 92 s | 76 s |
+| The same, second run | 74 s | 44 s |
+| The whole card (`nvidia-smi`), peak | 4.9 of 8 GB | 3.5 of 8 GB |
+
+- **The picture is the same by eye.** Before and after are 53.8 dB apart, with no value more than 11 of 255 levels away. Each way makes
+  exactly the same picture every time.
+- **Windows and the other programs held 0.75 GB of the card,** so RePixel took 2.7 GB at most.
+- **The graphics driver reported nothing** during the test.
+- **The PC stays usable:** in RePixel's window, everything stayed smooth while Fine detail ran and a video played.
+
+**Not tested with these kernels on Windows:** the light version, AMD and Intel cards, a card with 4 GB.
+
 ## Fine detail on Linux
 
 Fine detail, Remove dust and scratches and Colorize are offered on Linux since 2026-12-28, on the same route as on Windows
@@ -203,7 +224,7 @@ The RTX 3090 held 8.1 GB of the card at peak. That was measured before the trans
 
 ### Faster Fine detail on Linux (2026-12-30)
 
-Fine detail got other kernels on Linux ([how they work](design/fine-detail-on-burn.md#faster-kernels-on-linux)). The same rented card
+Fine detail got other kernels on Linux ([how they work](design/fine-detail-on-burn.md#faster-kernels-on-windows-and-linux)). The same rented card
 as [below](#nvidia-tesla-t4-2026-12-29), and a newer one, an NVIDIA L4 (a server card of 2023 with 22 GB, driver 580.82.07). The
 versions took turns, 512 × 512 at 2×. RePixel's time estimate on Linux comes from the T4, which is slower than most cards people
 have, so theirs should take less.
@@ -223,7 +244,8 @@ have, so theirs should take less.
 - **With 0.7 GB free,** Fine detail stopped after 17 s with the message that the card may be out of memory. With the memory given back
   it made its picture again.
 
-**Not tested with these kernels:** AMD and Intel cards, home cards, a real card with 4 GB. Windows keeps the earlier kernels.
+**Not tested with these kernels on Linux:** AMD and Intel cards, home cards, a real card with 4 GB. Windows has them since 2026-12-31
+([above](#faster-fine-detail-on-windows-2026-12-31)).
 
 ### Faster Remove dust and scratches and Colorize on Linux (2026-12-30)
 

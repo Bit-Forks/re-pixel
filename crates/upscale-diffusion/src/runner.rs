@@ -321,13 +321,14 @@ pub enum PcKernels {
 }
 
 impl PcKernels {
-    /// The kernels for this computer: [`PcKernels::Fast`] on Linux, the only system they have been measured on. This is
-    /// the one place that decides. `REPIXEL_FINE_DETAIL_KERNELS` set to `burn` or `fast` overrides it, for comparing.
+    /// The kernels for this computer: [`PcKernels::Fast`] on Windows and Linux, where Burn reaches the card through
+    /// WGSL. This is the one place that decides. `REPIXEL_FINE_DETAIL_KERNELS` set to `burn` or `fast` overrides it, for
+    /// comparing.
     pub fn from_env() -> PcKernels {
         match std::env::var("REPIXEL_FINE_DETAIL_KERNELS").as_deref() {
             Ok("burn") => PcKernels::Burn,
             Ok("fast") => PcKernels::Fast,
-            _ if cfg!(target_os = "linux") => PcKernels::Fast,
+            _ if cfg!(any(windows, target_os = "linux")) => PcKernels::Fast,
             _ => PcKernels::Burn,
         }
     }

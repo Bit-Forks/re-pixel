@@ -13,7 +13,7 @@ How long each model takes now, and how long it took before and after each change
 | Model | Computer | Time | Loading, once |
 |---|---|---|---|
 | Fine detail | M5 Pro | 11.9 s a tile | about 16 s |
-| Fine detail | RTX 3070 | 45 s a tile (measured 2026-12-11) | about 37 s |
+| Fine detail | RTX 3070 | 45 s a tile (measured 2026-12-31) | about 37 s |
 | Fine detail | Tesla T4 | 168 s a tile | about 13 s |
 | Fine detail, light version | M5 Pro | 11.1 s a tile | about 14 s |
 | Fine detail, light version | Tesla T4 | 151 s a tile | about 7 s |
@@ -40,6 +40,7 @@ Newest first. **Before** is RePixel without the change, **after** is with it.
 
 | Change | Released in | Model | Computer | Before | After | Difference |
 |---|---|---|---|---|---|---|
+| The faster kernels on Windows too ([note](progress/2026-12-31-fine-detail-faster-on-windows.md)) | not yet | Fine detail | RTX 3070 | 45 s | 12 s | **33 s faster** (74%), and the first tile 15 to 30 s faster |
 | Faster kernels on Linux for the dust model too ([note](progress/2026-12-30-dust-and-colorize-faster-on-linux.md)) | not yet | Colorize, and a tile of Remove dust and scratches | Tesla T4 | 491 s | 43 s | **448 s faster** (91%), and the first one 463 s faster |
 | Faster kernels on Linux ([note](progress/2026-12-30-fine-detail-faster-on-linux.md)) | not yet | Fine detail | Tesla T4 | 168 s | 29 s | **139 s faster** (83%), and the first tile 150 s faster |
 | | | Fine detail, light version | Tesla T4 | 151 s | 18 s | **133 s faster** (88%), and the first tile 175 s faster |
@@ -54,7 +55,7 @@ Newest first. **Before** is RePixel without the change, **after** is with it.
 | Shorter pieces of work, for Windows ([PR 56](https://github.com/juansebsol/re-pixel/pull/56)) | 0.7.0 | Fine detail | M5 Pro | 12.7 s | 12.7 s | none |
 | | | Remove dust and scratches | M5 Pro | 16.8 s | 17.9 s | **1.1 s slower** (7%) |
 | | | Colorize | M5 Pro | 16.9 s | 17.8 s | **0.9 s slower** (5%) |
-| | | Fine detail | RTX 3070 | 45 s | not measured yet | |
+| | | Fine detail | RTX 3070 | 45 s | 45 s | none (measured 2026-12-31) |
 | Fits cards with 4 GB ([PR 24](https://github.com/juansebsol/re-pixel/pull/24)) | 0.4.0 | Fine detail | RTX 3070 | 45–46 s | 45 s | none; the first tile 40 s faster |
 
 PR 56 was not meant to change anything on a Mac, but two leftovers of the pieces ran there too: slices of everything, and a
@@ -87,8 +88,9 @@ different code, so a change can slow down one and not the other.
 
 ## Not measured yet
 
-On the RTX 3070: Fine detail and Colorize in 0.7.0, and every other model in any version. On Linux: Fine detail on any card but the T4 and the
-L4 since its kernels changed, and Remove dust and scratches and Colorize on any card but the T4. Older measurements, on other pictures and computers, are in [hardware-support.md](hardware-support.md).
+On the RTX 3070: Fine detail's light version, Colorize in 0.7.0, and every other model but Fine detail in any version. On Linux:
+Fine detail on any card but the T4 and the L4 since its kernels changed, and Remove dust and scratches and Colorize on any card
+but the T4. Older measurements, on other pictures and computers, are in [hardware-support.md](hardware-support.md).
 
 ## Computers
 
