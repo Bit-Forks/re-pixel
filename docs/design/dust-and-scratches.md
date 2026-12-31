@@ -36,8 +36,39 @@ latent channels.
 - **Same result.** The noise a tile starts from is always the same, so there is no seed.
 
 `crates/upscale-diffusion/src/klein/` holds the network, on Burn on every system. Its 4-bit weights go to the graphics
-card as they are in the file and are multiplied there without unpacking. Off the Mac the blocks take turns on the card
-with the VAE, which works in strips, as Fine detail's do ([Fine detail on Burn](fine-detail-on-burn.md)).
+card as they are in the file and are multiplied there without unpacking, except on Linux ([below](#faster-on-linux)). Off the Mac the
+blocks take turns on the card with the VAE, which works in strips, as Fine detail's do ([Fine detail on Burn](fine-detail-on-burn.md)).
+
+### Faster on Linux
+
+Since 2026-12-30 this model uses other kernels on Linux than before. [Colorize](colorize.md) uses the same model and gains the same.
+
+**Why it was slow.** Through WGSL, Burn's fast matrix kernels read four numbers at a time, but 4-bit weights are packed eight to a
+word. Those kernels fail, and Burn falls back to one that is many times slower. The same product on a Tesla T4, 512 tokens
+through a layer of 3072 × 9216:
+
+| Weights | Time |
+|---|---|
+| 4 bits, as before | 153 ms |
+| Unpacked, f32 | 13.3 ms |
+| 8 bits, in f16 | 9.9 ms |
+| Unpacked, f16 (used now) | 9.0 ms |
+
+**What it does now** (`Products` in `klein/network.rs`):
+
+- The weights still wait and travel in 4 bits. Once a block is on the card, its weights are unpacked there to f16. Only one block at
+  a time is on the card, so this takes about 0.5 GB for a moment.
+- The products run in f16, everything between them stays in f32. Without f16 on the card, all of it stays in f32.
+- The VAE's convolutions are matrix products, as in [Fine detail](fine-detail-on-burn.md#faster-kernels-on-linux).
+- The waiting weights are sent without copying them first.
+- cubecl measures the card's memory before the model is on it, as for Fine detail, and for one smaller size. Without that one, the
+  first tile took 2 GB more for a moment, and failed with 3.3 GB of the card free.
+
+f16 holds numbers up to 65,504. The largest one that went into or came out of these products was 3,607, over both edits.
+
+On the T4 a tile takes 43 s, where it took 491 s ([measurements](../hardware-support.md#faster-remove-dust-and-scratches-and-colorize-on-linux-2026-12-30)).
+
+`kernels` in `klein/mod.rs` is the one place that decides, apart from Fine detail's: Linux only.
 
 ## Finding the damage
 
@@ -88,7 +119,7 @@ The two ways give the same picture but for rounding: 1,134 pixels of a 4-tile pi
 
 As Fine detail: Apple silicon with 16 GB of memory, or a Windows or Linux PC with 16 GB and a graphics card with 4 GB of its
 own. The figures above were measured on a Mac. On Linux it has run on one card, an NVIDIA Tesla T4
-([measurements](../hardware-support.md#nvidia-tesla-t4-2026-12-29)). On Windows it has run on one PC, with an NVIDIA RTX 3070
+([measurements](../hardware-support.md#faster-remove-dust-and-scratches-and-colorize-on-linux-2026-12-30)). On Windows it has run on one PC, with an NVIDIA RTX 3070
 (8 GB); its speed and memory there were not measured.
 
 ## Limits

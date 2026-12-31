@@ -37,8 +37,8 @@ const STRIP_WORKING_BYTES_PER_PIXEL: u64 = 2304;
 /// and one attention head's scores at a time (about 0.5 GB for a 1024-px tile).
 const STEP_BYTES_PER_PIXEL: u64 = 512;
 
-/// The sums [`measure_memory`] makes, in powers of two of f32 numbers: 128 kB to 128 MB, the sizes both versions' tiles were
-/// seen to have measured on a Tesla T4.
+/// The sums [`measure_memory`] makes for Fine detail, in powers of two of f32 numbers: 128 kB to 128 MB, the sizes both
+/// versions' tiles were seen to have measured on a Tesla T4.
 const MEASURED_SUMS: std::ops::RangeInclusive<u32> = 15..=25;
 
 /// Runs `work`, turning a panic inside Burn, Candle or the GPU layer into `None`. `AssertUnwindSafe` holds because a
@@ -163,7 +163,7 @@ pub fn graphics_card_answers() -> bool {
     answers
 }
 
-/// Has cubecl measure the card's memory now, while little is on it.
+/// Has cubecl measure the card's memory now, while little is on it, with `sums` of so many f32 numbers, in powers of two.
 ///
 /// Choosing between kernels, cubecl compares them with the speed of the card's memory. It measures that once in a run of the
 /// app for every doubling of the bytes a calculation moves, when the first one of that size comes, and each time takes about
@@ -172,9 +172,9 @@ pub fn graphics_card_answers() -> bool {
 /// used again, and a tile needs more than a card with 4 GB has. A sum asks for exactly the measurement of its size.
 ///
 /// It runs on the card check's stream, so a refusal here leaves the model's stream alone, and ends the measuring.
-fn measure_memory(device: &BurnDevice) {
+pub(crate) fn measure_memory(device: &BurnDevice, sums: std::ops::RangeInclusive<u32>) {
     PROBE_STREAM.executes(|| {
-        for numbers in MEASURED_SUMS.map(|power| 1 << power) {
+        for numbers in sums.map(|power| 1 << power) {
             let sum = guarded(|| BurnTensor::<1>::zeros([numbers], device).sum().try_into_data().is_ok());
             if sum != Some(true) || card_memory::refused() {
                 break;
@@ -535,7 +535,7 @@ impl LoadedDiffusion {
         }
         let (stream, burn) = (Lease::take(), device());
         if engine == TransformerEngine::Burn && kernels == PcKernels::Fast {
-            measure_memory(&burn);
+            measure_memory(&burn, MEASURED_SUMS);
         }
         let (network, vae, bf16) = stream.executes(|| -> Result<(Network, Pictures, bool), AiError> {
             let bf16 = candle.is_some() || activations(&burn) == FloatDType::BF16;

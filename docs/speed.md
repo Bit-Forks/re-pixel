@@ -18,8 +18,10 @@ How long each model takes now, and how long it took before and after each change
 | Fine detail, light version | M5 Pro | 11.1 s a tile | about 14 s |
 | Fine detail, light version | Tesla T4 | 151 s a tile | about 7 s |
 | Remove dust and scratches | M5 Pro | 17.0 s a tile | about 22 s |
+| Remove dust and scratches | Tesla T4 | about 8 minutes a tile | about 12 s |
 | Colorize | M5 Pro | 16.8 s a picture | about 21 s |
 | Colorize | RTX 3070 | 180–219 s a picture, loading included (2026-12-25) | |
+| Colorize | Tesla T4 | 491 s a picture | about 12 s |
 | General | M5 Pro | 2.0 s for the whole photo | about 3 s |
 | Art | M5 Pro | 1.3 s for the whole photo | about 3 s |
 | Photo | M5 Pro | 12.3 s for the part | about 20 s |
@@ -38,6 +40,7 @@ Newest first. **Before** is RePixel without the change, **after** is with it.
 
 | Change | Released in | Model | Computer | Before | After | Difference |
 |---|---|---|---|---|---|---|
+| Faster kernels on Linux for the dust model too ([note](progress/2026-12-30-dust-and-colorize-faster-on-linux.md)) | not yet | Colorize, and a tile of Remove dust and scratches | Tesla T4 | 491 s | 43 s | **448 s faster** (91%), and the first one 463 s faster |
 | Faster kernels on Linux ([note](progress/2026-12-30-fine-detail-faster-on-linux.md)) | not yet | Fine detail | Tesla T4 | 168 s | 29 s | **139 s faster** (83%), and the first tile 150 s faster |
 | | | Fine detail, light version | Tesla T4 | 151 s | 18 s | **133 s faster** (88%), and the first tile 175 s faster |
 | | | Fine detail | L4 | 87 s | 10.5 s | **76 s faster** (88%) |
@@ -85,7 +88,7 @@ different code, so a change can slow down one and not the other.
 ## Not measured yet
 
 On the RTX 3070: Fine detail and Colorize in 0.7.0, and every other model in any version. On Linux: Fine detail on any card but the T4 and the
-L4 since its kernels changed. Older measurements, on other pictures and computers, are in [hardware-support.md](hardware-support.md).
+L4 since its kernels changed, and Remove dust and scratches and Colorize on any card but the T4. Older measurements, on other pictures and computers, are in [hardware-support.md](hardware-support.md).
 
 ## Computers
 

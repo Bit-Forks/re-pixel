@@ -160,7 +160,8 @@ same trouble, but their smaller pieces got through. cubecl 0.12.0-pre.4 closes t
 0.23.
 
 **One place decides.** `PcKernels::from_env` picks these kernels on Linux only. Windows takes the same route through WGSL and can be
-switched on there once it has been tested. Remove dust and scratches and Colorize use Burn's own kernels everywhere.
+switched on there once it has been tested. Remove dust and scratches and Colorize have a switch of their own and use the same
+convolutions on Linux ([their page](dust-and-scratches.md#faster-on-linux)).
 
 ## Not done
 

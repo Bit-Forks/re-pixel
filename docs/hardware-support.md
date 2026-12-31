@@ -225,9 +225,38 @@ have, so theirs should take less.
 
 **Not tested with these kernels:** AMD and Intel cards, home cards, a real card with 4 GB. Windows keeps the earlier kernels.
 
+### Faster Remove dust and scratches and Colorize on Linux (2026-12-30)
+
+Both use one model and take the same time for a tile. It got other kernels on Linux too
+([how they work](design/dust-and-scratches.md#faster-on-linux)). A Tesla T4 rented the same way, 768 × 768 pixels, nothing else on the
+card. The 491 s are from Colorize; the first dust tile took 570 s:
+
+| | Before | Now |
+|---|---|---|
+| A tile, or a picture in color | 491 s | 43 s |
+| The first one after starting | 551–570 s | 88 s |
+| Loading | 12 s | 24 s |
+| Card memory at peak | 3.3 GB | 2.4 GB |
+
+Whole pictures with `repixel-cli`, loading included, against [2026-12-29](#nvidia-tesla-t4-2026-12-29):
+
+| Picture | Before | Now |
+|---|---|---|
+| Remove dust and scratches, 700 × 700, 1 tile | 564 s | 110 s |
+| Remove dust and scratches, 1000 × 700, 2 tiles, only 4 GB of the card free | 978 s | 154 s |
+| Colorize, 1067 × 1600 | 517 s | 111 s |
+
+- **With 3.3 GB of the T4 free,** two tiles took as long as with the whole card free. The card refused nothing.
+- **The first tile after installing takes 211 s:** NVIDIA's driver compiles the shaders once and keeps them on disk.
+- **With 0.7 GB free,** the model stopped after 14 s with the message that the card may be out of memory.
+- The pictures are the same by eye as before, and the one of two tiles shows no seam.
+
+**Not tested with these kernels:** AMD and Intel cards, home cards, a real card with 4 GB. Windows keeps the earlier kernels.
+
 ### NVIDIA Tesla T4 (2026-12-29)
 
-Fine detail is faster since then ([above](#faster-fine-detail-on-linux-2026-12-30)); the other models are as measured here.
+Fine detail ([above](#faster-fine-detail-on-linux-2026-12-30)), Remove dust and scratches and Colorize
+([above](#faster-remove-dust-and-scratches-and-colorize-on-linux-2026-12-30)) are faster since then; Photo is as measured here.
 
 A rented computer at Google Colab: Ubuntu 24.04, driver 580.82.07, 15 GB of card memory, 50 GB of memory. The `.deb` of the test
 build, `repixel-cli`, parts of the sample picture. Colab does not register NVIDIA's Vulkan driver, so that was done by hand.

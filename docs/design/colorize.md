@@ -84,5 +84,5 @@ or gray. DeOldify (MIT) gave even but weak colors.
   took the color of the clothes.
 - Its quality has been measured on a Mac only. On Windows it has run on one card, an NVIDIA RTX 3070 (8 GB): 180–219 s for
   a 1067 × 1600 picture, loading included. On Linux it has run on one card, an NVIDIA Tesla T4
-  ([measurements](../hardware-support.md#nvidia-tesla-t4-2026-12-29)).
+  ([measurements](../hardware-support.md#faster-remove-dust-and-scratches-and-colorize-on-linux-2026-12-30)).
 - Results are 8 bits a channel, as all of RePixel's are.
