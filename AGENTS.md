@@ -83,6 +83,7 @@ RePixel is an independent, open-source, pure-Rust desktop application for AI ima
 - AI goes through craft-ai-integrations (`craft-ai-client`, its own `craft-ai-core`); never enable the `craft` facade's `ai-core` feature (a second, incompatible copy). No model weights in the repository.
 - Pins: craft-libs at one `rev` on the `next` branch (where the `craft` facade lives) — a departure from shared rule 10, which asks for a `main` rev; see docs/dependency-compatibility.md. craft-ai-integrations at one `rev`. The egui `[patch]` follows `craft::egui_fork::REV`.
 - Interface text goes through `Tr` (craft-i18n, English as key), in whole sentences. Translations are in `crates/ui-egui/locales/`, not in storytold/craft-i18n — a departure from shared rule 16; see docs/decisions/0009-translations-in-this-repository.md. Feature PRs add English only; `cargo xtask texts` lists what is missing (docs/translations.md).
+- The Linux AppImage begins with AppImage's type2-runtime, an unmodified pinned release that contains libfuse (LGPL-2.1) and parts of libgcc (GPL-3.0-or-later with the GCC exception). This is allowed for that use only: a departure from shared rule 26; see docs/decisions/0010-appimage-starter.md.
 - Progress log: one new fragment per change in `docs/progress/` (`YYYY-MM-DD-<slug>.md`); never edit old fragments.
 - Attribution: `ATTRIBUTION.md` (assets, fixtures, models), `NOTICE`, licence policy in `deny.toml`.
 - The repository owner commits; agents do not run `git add`, `git commit` or `git push` here.

@@ -188,7 +188,7 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
   LGPL library, which has a [decision of its own](decisions/0010-appimage-starter.md).
 - **Not included:** a menu entry (a tool such as AppImageLauncher can add it) and updates: each version is downloaded by hand.
   An AppImage can carry update information later.
-- **Still needed:** the first build and test on GitHub, then a try of the window on a Linux desktop.
+- **Still needed:** a try of the window on a Linux desktop. GitHub's machines build it and run its `repixel-cli`.
 - **Code:** `packaging/linux/package.sh`, `packaging/linux/appimage/` and `packaging/linux/test-install.sh`.
 - **Status:** In progress.
 
