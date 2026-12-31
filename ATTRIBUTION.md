@@ -101,7 +101,10 @@ written from that description; no upstream source code was copied.
 **Fine detail on Linux.** teepean first ran Fine detail on a Linux PC and measured it there, in
 [pull request 10](https://github.com/juansebsol/re-pixel/pull/10) (MIT OR Apache-2.0). Reading a card's memory at its place
 on the PCI bus, from `mem_info_vram_total` or `nvidia-smi` (`crates/inference/src/card.rs`), and offering Linux PCs what
-Windows PCs are offered follow that pull request.
+Windows PCs are offered follow that pull request. teepean also found why Fine detail was slow there, Burn's convolutions, and
+showed in [pull request 11](https://github.com/juansebsol/re-pixel/pull/11) (MIT OR Apache-2.0) that matrix products and f16 make it
+many times faster. `crates/upscale-diffusion/src/products.rs` and the f16 products in `transformer_burn.rs` start from that
+approach.
 
 **Interface translations** (`crates/ui-egui/locales/`), MIT OR Apache-2.0:
 

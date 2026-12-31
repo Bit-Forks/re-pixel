@@ -14,7 +14,9 @@ How long each model takes now, and how long it took before and after each change
 |---|---|---|---|
 | Fine detail | M5 Pro | 11.9 s a tile | about 16 s |
 | Fine detail | RTX 3070 | 45 s a tile (measured 2026-12-11) | about 37 s |
+| Fine detail | Tesla T4 | 168 s a tile | about 13 s |
 | Fine detail, light version | M5 Pro | 11.1 s a tile | about 14 s |
+| Fine detail, light version | Tesla T4 | 151 s a tile | about 7 s |
 | Remove dust and scratches | M5 Pro | 17.0 s a tile | about 22 s |
 | Colorize | M5 Pro | 16.8 s a picture | about 21 s |
 | Colorize | RTX 3070 | 180–219 s a picture, loading included (2026-12-25) | |
@@ -36,6 +38,10 @@ Newest first. **Before** is RePixel without the change, **after** is with it.
 
 | Change | Released in | Model | Computer | Before | After | Difference |
 |---|---|---|---|---|---|---|
+| Faster kernels on Linux ([note](progress/2026-12-30-fine-detail-faster-on-linux.md)) | not yet | Fine detail | Tesla T4 | 168 s | 29 s | **139 s faster** (83%), and the first tile 150 s faster |
+| | | Fine detail, light version | Tesla T4 | 151 s | 18 s | **133 s faster** (88%), and the first tile 175 s faster |
+| | | Fine detail | L4 | 87 s | 10.5 s | **76 s faster** (88%) |
+| | | Fine detail, light version | L4 | 80 s | 7 s | **73 s faster** (91%) |
 | The VAE on an M5's matrix units ([note](progress/2026-12-30-fine-detail-vae-on-a-mac.md)) | not yet | Fine detail | M5 Pro | 7.2 s | 4.1 s | **3.1 s faster** (43%), and loading 12 s faster |
 | RePixel's own shaders on a Mac ([note](progress/2026-12-29-fine-detail-faster-on-a-mac.md)) | not yet | Fine detail | M5 Pro | 13.0 s | 6.3 s | **6.7 s faster** (52%) |
 | | | Fine detail, light version | M5 Pro | 11.5 s | 5.3 s | **6.2 s faster** (54%) |
@@ -78,8 +84,8 @@ different code, so a change can slow down one and not the other.
 
 ## Not measured yet
 
-On the RTX 3070: Fine detail and Colorize in 0.7.0, and every other model in any version. Older measurements, on other pictures
-and computers, are in [hardware-support.md](hardware-support.md).
+On the RTX 3070: Fine detail and Colorize in 0.7.0, and every other model in any version. On Linux: Fine detail on any card but the T4 and the
+L4 since its kernels changed. Older measurements, on other pictures and computers, are in [hardware-support.md](hardware-support.md).
 
 ## Computers
 
@@ -87,3 +93,5 @@ and computers, are in [hardware-support.md](hardware-support.md).
 |---|---|
 | M5 Pro | Apple M5 Pro, 20 graphics cores, 64 GB, macOS 27.3 |
 | RTX 3070 | NVIDIA RTX 3070 with 8 GB, 64 GB of memory, Windows 10 |
+| Tesla T4 | NVIDIA Tesla T4 with 15 GB, a server card of 2018, 50 GB of memory, Ubuntu 24.04, rented at Google Colab |
+| L4 | NVIDIA L4 with 22 GB, a server card of 2023, 52 GB of memory, Ubuntu 24.04, rented at Google Colab |

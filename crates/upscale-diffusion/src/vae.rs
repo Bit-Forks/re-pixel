@@ -18,6 +18,8 @@
 //! Large convolutions run in strips of output rows. Autotune times every convolution shape once per run of the app,
 //! including a direct convolution that never wins and takes up to 27 s on a whole 1024-px layer; on strips of 4096
 //! output pixels the first tile's tuning drops from about seven minutes to under one, and a warm tile is no slower.
+//! With [`PcKernels::Fast`] the convolutions are matrix products instead ([`crate::products`]), many times faster where
+//! Burn has that one kernel only, and their strips are as large as the card can take at once.
 //!
 //! On a graphics card with memory of its own, where the transformer takes turns with the VAE ([`Layers::InStrips`]),
 //! what a large convolution reads is made a strip at a time too (the group norm and SiLU before it, the decoder's
@@ -28,7 +30,8 @@
 
 use crate::Fault;
 use crate::config::VAE_FACTOR;
-use crate::runner::{read, sync};
+use crate::products::Products;
+use crate::runner::{PcKernels, read, sync};
 use crate::weights::{Weights, WeightsError};
 use burn::prelude::*;
 use burn::tensor::activation::{silu, softmax};
@@ -67,8 +70,17 @@ pub(crate) enum Layers {
     InStrips,
 }
 
+/// A convolution's weights, in the form of the kernels that make it ([`PcKernels`]).
+enum Kernel {
+    /// Burn's convolution: `[out, in, k, k]`.
+    Burn(Box<Tensor<4>>),
+    Products(Products),
+}
+
 struct Conv {
-    weight: Tensor<4>,
+    kernel: Kernel,
+    /// The kernel's height and width.
+    side: usize,
     bias: Tensor<1>,
     stride: usize,
     pad: usize,
@@ -88,16 +100,23 @@ impl Conv {
 
     /// The convolution of `x`, a large one made as `layers` says.
     fn of(&self, x: &Tensor<4>, layers: Layers) -> Tensor<4> {
+        self.of_onto(x, layers, None)
+    }
+
+    /// As [`Conv::of`], added to `onto` ([`Conv::over`]).
+    fn of_onto(&self, x: &Tensor<4>, layers: Layers, onto: Option<Tensor<4>>) -> Tensor<4> {
         let [_, _, h, w] = x.dims();
-        self.over([h, w], [0, 0], &|a, b| rows(x, a, b), layers)
+        self.over([h, w], [0, 0], &|a, b| rows(x, a, b), layers, onto)
     }
 
     /// Output rows per strip for an input of `[height, width]` with `[right, bottom]` columns and rows of zeros
     /// added, and the output's height and width.
     fn strips(&self, [h, w]: [usize; 2], [right, bottom]: [usize; 2], layers: Layers) -> (usize, usize, usize) {
-        let k = self.weight.dims()[2];
-        let (s, p) = (self.stride, self.pad);
+        let (k, s, p) = (self.side, self.stride, self.pad);
         let (ho, wo) = ((h + bottom + 2 * p - k) / s + 1, (w + right + 2 * p - k) / s + 1);
+        if let Kernel::Products(products) = &self.kernel {
+            return (products.rows_at_once(wo), ho, wo);
+        }
         let pixels = match (k, layers) {
             (1, Layers::Whole) => return (ho, ho, wo),
             (1, Layers::InStrips) => POINT_STRIP_PIXELS,
@@ -116,12 +135,17 @@ impl Conv {
     /// The convolution of SiLU(`norm`(x)). In strips, each strip norms only the rows it reads, with the statistics of
     /// the whole of `x`.
     fn after_norm(&self, norm: &Norm, x: &Tensor<4>, layers: Layers) -> Tensor<4> {
+        self.after_norm_onto(norm, x, layers, None)
+    }
+
+    /// As [`Conv::after_norm`], added to `onto` ([`Conv::over`]).
+    fn after_norm_onto(&self, norm: &Norm, x: &Tensor<4>, layers: Layers, onto: Option<Tensor<4>>) -> Tensor<4> {
         let [_, _, h, w] = x.dims();
         if !self.in_strips(layers, [h, w], [0, 0]) {
-            return self.forward(silu(norm.forward(x.clone())));
+            return added(self.forward(silu(norm.forward(x.clone()))), onto);
         }
         let stats = norm.stats(x);
-        self.over([h, w], [0, 0], &|a, b| silu(norm.apply(rows(x, a, b), &stats)), layers)
+        self.over([h, w], [0, 0], &|a, b| silu(norm.apply(rows(x, a, b), &stats)), layers, onto)
     }
 
     /// The convolution of `x` doubled by nearest neighbour. In strips, each strip doubles only the rows it reads.
@@ -139,6 +163,7 @@ impl Conv {
                 rows(&doubling(rows(x, low, high), 2 * (high - low)), a - 2 * low, b - 2 * low)
             },
             layers,
+            None,
         )
     }
 
@@ -149,24 +174,31 @@ impl Conv {
         if !self.in_strips(layers, [h, w], [1, 1]) {
             return self.forward(x.clone().pad((0, 1, 0, 1), PadMode::Constant(0.0)));
         }
-        self.over([h, w], [1, 1], &|a, b| rows(x, a, b), layers)
+        self.over([h, w], [1, 1], &|a, b| rows(x, a, b), layers, None)
     }
 
     /// The convolution of an input of `[height, width]` with `[right, bottom]` columns and rows of zeros added, whose
     /// rows `a..b` (of its own height) `input` makes. A large output is made in strips of output rows: each asks for
     /// the input rows it reads, the kernel's halo included, padded with zeros only at the picture's edge. Whole, the
-    /// strips are joined at the end; in strips, each is written into the output as it is made.
-    fn over(&self, [h, w]: [usize; 2], [right, bottom]: [usize; 2], input: &dyn Fn(usize, usize) -> Tensor<4>, layers: Layers) -> Tensor<4> {
-        let [out, _, k, _] = self.weight.dims();
-        let (s, p) = (self.stride, self.pad);
+    /// strips are joined at the end; in strips, each is written into the output as it is made. The convolution is added
+    /// to `onto`, a tensor of its shape, where there is one: each strip in the memory `onto` already has.
+    fn over(
+        &self,
+        [h, w]: [usize; 2],
+        [right, bottom]: [usize; 2],
+        input: &dyn Fn(usize, usize) -> Tensor<4>,
+        layers: Layers,
+        onto: Option<Tensor<4>>,
+    ) -> Tensor<4> {
+        let ([out], k, s, p) = (self.bias.dims(), self.side, self.stride, self.pad);
         let (rows, ho, wo) = self.strips([h, w], [right, bottom], layers);
-        let edged = |x: Tensor<4>, top: usize, below: usize| if right + top + below > 0 { x.pad((0, right, top, below), PadMode::Constant(0.0)) } else { x };
         if rows >= ho {
-            return conv2d(edged(input(0, h), 0, bottom), self.weight.clone(), Some(self.bias.clone()), ConvOptions::new([s, s], [p, p], [1, 1], 1));
+            return added(self.made(input(0, h), right, p, p + bottom), onto);
         }
-        let (mut joined, mut output) = (Vec::new(), None);
-        if layers == Layers::InStrips {
-            output = Some(Tensor::<4>::empty([1, out, ho, wo], (&self.weight.device(), self.weight.dtype())));
+        let adding = onto.is_some();
+        let (mut joined, mut output) = (Vec::new(), onto);
+        if layers == Layers::InStrips && !adding {
+            output = Some(Tensor::<4>::empty([1, out, ho, wo], (&self.bias.device(), self.bias.dtype())));
         }
         let (mut r, mut waiting) = (0, 0);
         while r < ho {
@@ -175,20 +207,50 @@ impl Conv {
             let end = ((r + n - 1) * s + k) as isize - p as isize;
             let (top, below) = ((-start).max(0) as usize, (end - h as isize).max(0) as usize);
             let (a, b) = (start.max(0) as usize, (end.max(0) as usize).min(h));
-            let strip = conv2d(edged(input(a, b), top, below), self.weight.clone(), Some(self.bias.clone()), ConvOptions::new([s, s], [0, p], [1, 1], 1));
+            let strip = self.made(input(a, b), right, top, below);
             match output.take() {
-                Some(o) => output = Some(o.slice_assign([0..1, 0..out, r..r + n, 0..wo], strip)),
+                Some(o) => {
+                    let place = [0..1, 0..out, r..r + n, 0..wo];
+                    let strip = if adding { o.clone().slice(place.clone()) + strip } else { strip };
+                    output = Some(o.slice_assign(place, strip));
+                }
                 None => joined.push(strip),
             }
             r += n;
             waiting += n * wo;
             if layers == Layers::InStrips && waiting >= PIXELS_AT_ONCE {
                 // A card lost here is reported by the wait after the layer.
-                let _ = self.weight.device().sync();
+                let _ = self.bias.device().sync();
                 waiting = 0;
             }
         }
         output.unwrap_or_else(|| Tensor::cat(joined, 2))
+    }
+
+    /// The convolution of `x` with `top` and `below` rows and `right` columns of zeros added to it, besides the columns
+    /// the kernel's own padding adds.
+    fn made(&self, x: Tensor<4>, right: usize, top: usize, below: usize) -> Tensor<4> {
+        let (s, p) = (self.stride, self.pad);
+        let edged = |x: Tensor<4>, left: usize, right: usize, top: usize, below: usize| {
+            if left + right + top + below > 0 { x.pad((left, right, top, below), PadMode::Constant(0.0)) } else { x }
+        };
+        match &self.kernel {
+            // The rows the kernel's padding adds are Burn's to add where they are the same on both sides.
+            Kernel::Burn(weight) => {
+                let own = if top == p && below >= p { p } else { 0 };
+                let options = ConvOptions::new([s, s], [own, p], [1, 1], 1);
+                conv2d(edged(x, 0, right, top - own, below - own), weight.as_ref().clone(), Some(self.bias.clone()), options)
+            }
+            Kernel::Products(products) => products.of(edged(x, p, p + right, top, below)) + self.bias.clone().reshape([1, self.bias.dims()[0], 1, 1]),
+        }
+    }
+}
+
+/// `y`, added to `onto` where there is one.
+fn added(y: Tensor<4>, onto: Option<Tensor<4>>) -> Tensor<4> {
+    match onto {
+        Some(o) => o + y,
+        None => y,
     }
 }
 
@@ -261,6 +323,17 @@ struct Resnet {
 impl Resnet {
     fn forward(&self, x: Tensor<4>, layers: Layers) -> Tensor<4> {
         let h = self.conv1.after_norm(&self.norm1, &x, layers);
+        if matches!(self.conv2.kernel, Kernel::Products(_)) {
+            // The sum is made in the memory of one of its sides, so the largest layers hold one tensor of their size less.
+            // The weights take more memory in this form, and this makes up for it.
+            return match &self.shortcut {
+                Some(c) => {
+                    let h = self.conv2.after_norm(&self.norm2, &h, layers);
+                    c.of_onto(&x, layers, Some(h))
+                }
+                None => self.conv2.after_norm_onto(&self.norm2, &h, layers, Some(x)),
+            };
+        }
         let h = self.conv2.after_norm(&self.norm2, &h, layers);
         match &self.shortcut {
             Some(c) => c.of(&x, layers) + h,
@@ -318,6 +391,7 @@ struct Builder<'a> {
     weights: &'a mut Weights,
     device: &'a Device,
     dtype: FloatDType,
+    kernels: PcKernels,
 }
 
 impl Builder<'_> {
@@ -336,12 +410,11 @@ impl Builder<'_> {
         let bias = self.floats(&format!("{prefix}.bias"), &[out])?;
         // The down-sampling convolutions pad on the right and bottom themselves; the others pad by half the kernel.
         let pad = if stride == 1 { k / 2 } else { 0 };
-        let conv = Conv {
-            weight: Tensor::<4>::from_data(TensorData::new(weight, [out, input, k, k]), self.device).cast(self.dtype),
-            bias: Tensor::<1>::from_data(TensorData::new(bias, [out]), self.device).cast(self.dtype),
-            stride,
-            pad,
+        let kernel = match self.kernels {
+            PcKernels::Burn => Kernel::Burn(Box::new(Tensor::<4>::from_data(TensorData::new(weight, [out, input, k, k]), self.device).cast(self.dtype))),
+            PcKernels::Fast => Kernel::Products(Products::new(weight, [out, input, k], stride, self.dtype, self.device)),
         };
+        let conv = Conv { kernel, side: k, bias: Tensor::<1>::from_data(TensorData::new(bias, [out]), self.device).cast(self.dtype), stride, pad };
         Ok((conv, out))
     }
 
@@ -427,6 +500,7 @@ type Stage = (Vec<Resnet>, Option<Conv>);
 pub(crate) struct Vae {
     device: Device,
     layers: Layers,
+    kernels: PcKernels,
     /// The latent's channels.
     latent: usize,
     encoder_dtype: FloatDType,
@@ -448,8 +522,15 @@ pub(crate) struct Vae {
 
 impl Vae {
     /// Reads the VAE, whose latent has `latent` channels, from `weights`. `half_decoder`: decode in f16. `layers`: how
-    /// its large layers are made.
-    pub(crate) fn load(weights: &mut Weights, device: &Device, latent: usize, half_decoder: bool, layers: Layers) -> Result<Vae, WeightsError> {
+    /// its large layers are made. `kernels`: how its convolutions run.
+    pub(crate) fn load(
+        weights: &mut Weights,
+        device: &Device,
+        latent: usize,
+        half_decoder: bool,
+        layers: Layers,
+        kernels: PcKernels,
+    ) -> Result<Vae, WeightsError> {
         let encoder_dtype = FloatDType::F32;
         let decoder_dtype = if half_decoder { FloatDType::F16 } else { FloatDType::F32 };
         let downs = count(weights, "encoder.down_blocks", "resnets.0.conv1.weight");
@@ -458,7 +539,7 @@ impl Vae {
         if downs != 4 || ups != 4 || 1 << (downs - 1) != VAE_FACTOR {
             return Err(WeightsError::Config("the VAE does not have four blocks each way".to_owned()));
         }
-        let mut b = Builder { weights, device, dtype: encoder_dtype };
+        let mut b = Builder { weights, device, dtype: encoder_dtype, kernels };
         let (encode_in, mut c) = b.conv("encoder.conv_in", 3, 1)?;
         let mut down = Vec::with_capacity(downs);
         for i in 0..downs {
@@ -519,6 +600,7 @@ impl Vae {
         Ok(Vae {
             device: device.clone(),
             layers,
+            kernels,
             latent,
             encoder_dtype,
             decoder_dtype,
@@ -537,12 +619,23 @@ impl Vae {
         })
     }
 
+    /// Waits for the card after a stage. As matrix products, the stages hold pieces of many sizes, and cubecl keeps the
+    /// memory of each size for later: given back here, a session's first tile holds a quarter less at its peak, and a
+    /// tile takes no longer.
     fn sync(&self) -> Result<(), Fault> {
-        sync(&self.device, "the VAE")
+        sync(&self.device, "the VAE")?;
+        if self.kernels == PcKernels::Fast {
+            self.device.memory_cleanup();
+        }
+        Ok(())
     }
 
     /// `tile`: `[3, S, S]` in 0..1. Returns the latent's mean, `[C, S/8, S/8]`, not scaled.
     pub(crate) fn encode(&self, tile: Vec<f32>, side: usize, stop: &dyn Fn() -> bool) -> Result<Vec<f32>, Fault> {
+        if self.kernels == PcKernels::Fast {
+            // The last tile's picture was still held when its memory was given back.
+            self.device.memory_cleanup();
+        }
         let x = Tensor::<4>::from_data(TensorData::new(tile, [1, 3, side, side]), &self.device).mul_scalar(2.0).sub_scalar(1.0).cast(self.encoder_dtype);
         let mut x = self.encode_in.forward(x);
         for (res, ds) in &self.down {
@@ -610,7 +703,8 @@ mod tests {
 
     fn conv(input: usize, output: usize, k: usize, stride: usize, seed: f32, device: &Device) -> Conv {
         let weight = pattern([output, input, k, k], seed, device).mul_scalar(1.0 / (input * k * k) as f64);
-        Conv { weight, bias: pattern([output], seed + 1.0, device).mul_scalar(0.1), stride, pad: if stride == 1 { k / 2 } else { 0 } }
+        let bias = pattern([output], seed + 1.0, device).mul_scalar(0.1);
+        Conv { kernel: Kernel::Burn(Box::new(weight)), side: k, bias, stride, pad: if stride == 1 { k / 2 } else { 0 } }
     }
 
     fn norm(channels: usize, seed: f32, device: &Device) -> Norm {
@@ -627,7 +721,8 @@ mod tests {
     }
 
     fn whole_conv(c: &Conv, x: Tensor<4>) -> Tensor<4> {
-        conv2d(x, c.weight.clone(), Some(c.bias.clone()), ConvOptions::new([c.stride, c.stride], [c.pad, c.pad], [1, 1], 1))
+        let Kernel::Burn(weight) = &c.kernel else { panic!("the layers to compare with are Burn's") };
+        conv2d(x, weight.as_ref().clone(), Some(c.bias.clone()), ConvOptions::new([c.stride, c.stride], [c.pad, c.pad], [1, 1], 1))
     }
 
     /// The largest difference between `a` and `b`, which must be the same shape.
@@ -660,6 +755,55 @@ mod tests {
         let whole = block.shortcut.as_ref().map_or_else(|| x.clone(), |c| whole_conv(c, x.clone())) + h;
         let difference = largest_difference(block.forward(x, Layers::InStrips), whole);
         assert!(difference < ROUNDING, "the strips differ from the whole block by {difference}");
+    }
+
+    /// The same layers with their convolutions as matrix products, each large enough for more than one strip.
+    #[test]
+    fn layers_made_as_matrix_products_in_strips_give_burns_whole_layers() {
+        if !crate::graphics_card_answers() {
+            return;
+        }
+        let device = Device::default();
+        let fast = |c: Conv| match &c.kernel {
+            Kernel::Burn(weight) => {
+                let ([out, input, k, _], values) = (weight.dims(), weight.to_data().try_to_vec::<f32>().unwrap());
+                Conv { kernel: Kernel::Products(Products::new(values, [out, input, k], c.stride, FloatDType::F32, &device)), ..c }
+            }
+            Kernel::Products(_) => c,
+        };
+        let (narrow, wide, point) = (|| conv(32, 64, 3, 1, 3.0, &device), || conv(64, 64, 3, 1, 5.0, &device), || conv(32, 64, 1, 1, 6.0, &device));
+        assert!(fast(wide()).in_strips(Layers::InStrips, [300, 512], [0, 0]), "the layer takes more than one strip");
+
+        let x = pattern([1, 32, 300, 512], 0.5, &device);
+        let block =
+            Resnet { norm1: norm(32, 2.0, &device), conv1: fast(narrow()), norm2: norm(64, 4.0, &device), conv2: fast(wide()), shortcut: Some(fast(point())) };
+        let h = whole_conv(&narrow(), silu(whole_norm(&block.norm1, x.clone())));
+        let h = whole_conv(&wide(), silu(whole_norm(&block.norm2, h)));
+        let whole = whole_conv(&point(), x.clone()) + h;
+        for layers in [Layers::InStrips, Layers::Whole] {
+            let difference = largest_difference(block.forward(x.clone(), layers), whole.clone());
+            assert!(difference < ROUNDING, "{layers:?}: the block is {difference} off");
+        }
+
+        // Without a shortcut the block is added to its own input, in that one's memory.
+        let block = Resnet { norm1: norm(64, 7.0, &device), conv1: fast(wide()), norm2: norm(64, 9.0, &device), conv2: fast(wide()), shortcut: None };
+        let h = whole_conv(&wide(), silu(whole_norm(&block.norm1, whole.clone())));
+        let sum = whole.clone() + whole_conv(&wide(), silu(whole_norm(&block.norm2, h)));
+        for layers in [Layers::InStrips, Layers::Whole] {
+            let difference = largest_difference(block.forward(whole.clone(), layers), sum.clone());
+            assert!(difference < ROUNDING, "{layers:?}: the block without a shortcut is {difference} off");
+        }
+
+        let x = pattern([1, 64, 150, 256], 0.25, &device);
+        let doubled = interpolate(x.clone(), InterpolateOptions::new(InterpolateMode::Nearest).with_output_size([300, 512]));
+        let difference = largest_difference(fast(wide()).after_doubling(&x, Layers::InStrips), whole_conv(&wide(), doubled));
+        assert!(difference < ROUNDING, "the doubling is {difference} off");
+
+        let x = pattern([1, 64, 600, 512], 0.75, &device);
+        let half = || conv(64, 64, 3, 2, 8.0, &device);
+        assert!(fast(half()).in_strips(Layers::InStrips, [600, 512], [1, 1]), "the layer takes more than one strip");
+        let difference = largest_difference(fast(half()).after_edge(&x, Layers::InStrips), whole_conv(&half(), x.pad((0, 1, 0, 1), PadMode::Constant(0.0))));
+        assert!(difference < ROUNDING, "the down-sampling is {difference} off");
     }
 
     #[test]

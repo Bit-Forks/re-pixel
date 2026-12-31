@@ -7,15 +7,16 @@
 //! hundred MB more at once on a 1024-px tile.
 //! - the blocks' linear layers are Burn's block-scaled 8-bit tensors made from the very Q8_0 bytes Candle uses (one
 //!   f16 scale and 32 signed bytes per block, from RePixel's file or quantized the same way as the publisher's file is
-//!   read), multiplied in f32;
+//!   read), multiplied in f32, or in f16 with [`PcKernels::Fast`] where the card has f16 and no bf16;
 //! - the layer norms, the queries' and keys' RMS norms, the rotary positions, the residuals and the modulation run in
 //!   f32;
 //! - the light version attends over each token's neighbourhood, a chunk of tokens at a time, all heads at once;
-//! - attention over the whole tile runs in the activations' type through Burn's plain attention (scores, softmax, product), one head at
-//!   a time on a 1024-px tile. All 20 heads at once would hold 20 × 4096² scores, twice over with the softmax: 2.7 GB
-//!   in f32, more than an 8 GB card has beside the weights. One head at a time holds about 0.13 GB. The scale is
-//!   given, which keeps Burn on its plain attention: left to choose on an RTX 3070, Burn took other kernels, and the
-//!   step took 7 to 18 times as long.
+//! - attention over the whole tile runs in the activations' type (f16 where the products do) through Burn's plain
+//!   attention (scores, softmax, product), one head at a time on a 1024-px tile. All 20 heads at once would hold
+//!   20 × 4096² scores, twice over with the softmax: 2.7 GB in f32, more than an 8 GB card has beside the weights. One
+//!   head at a time holds about 0.13 GB. The scale is given, which keeps Burn on its plain attention: left to choose on
+//!   an RTX 3070, Burn took other kernels, and the step took 7 to 18 times as long. f16 holds the scores with room to
+//!   spare: the queries' and keys' norms bound them, before the scale, to 760 of f16's 65504.
 //!
 //! The 2 × 2 patches are cut and put back on the processor, which is exact and cheap (a 128 × 128 latent).
 //!
@@ -27,7 +28,7 @@ use crate::config::{BRIDGE_BLOCK, Config, LATENT_CHANNELS};
 use crate::neighborhood::{Chunk, Neighborhood};
 use crate::pieces::{TOKENS_AT_ONCE, by_tokens};
 use crate::quantize::{Q8_BLOCK_BYTES, q8_0};
-use crate::runner::{read, sync};
+use crate::runner::{PcKernels, read, sync};
 use crate::weights::{Dtype, Weights, WeightsError};
 use crate::{Fault, LoadError};
 use burn::prelude::*;
@@ -42,6 +43,10 @@ use std::borrow::Borrow;
 const LAYER_NORM_EPS: f64 = 1e-5;
 /// The most one attention call's score matrix may take, counted in f32: as many heads go in at once as fit.
 const ATTENTION_SCORE_BYTES: usize = 64 << 20;
+/// An 8-bit layer multiplies in f16 only where its input's width is a multiple of this. For other widths, which only the
+/// light version has, Burn also tries an f16 kernel that it cannot build: it panics, catches that and takes another kernel,
+/// but the panic reaches the terminal and the log (seen on a Tesla T4).
+const HALF_PRECISION_WIDTH: usize = 512;
 
 /// The activations' type between steps: BF16, as in the publisher's pipeline, where `device` computes in it; f32
 /// elsewhere.
@@ -49,10 +54,29 @@ pub(crate) fn activations(device: &Device) -> FloatDType {
     if device.supports_dtype(FloatDType::BF16) { FloatDType::BF16 } else { FloatDType::F32 }
 }
 
+/// The number types of a step on one card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Types {
+    /// The activations' type between steps ([`activations`]).
+    activations: FloatDType,
+    /// What the 8-bit layers and the attention multiply in, where it is not their usual type: f16.
+    products: Option<FloatDType>,
+}
+
+impl Types {
+    /// The types for `device`. With [`PcKernels::Fast`] the products run in f16 where the card computes in f16 and not in
+    /// bf16, which is every card Burn reaches through WGSL that has f16 at all.
+    fn on(device: &Device, kernels: PcKernels) -> Types {
+        let activations = activations(device);
+        let half = kernels == PcKernels::Fast && activations == FloatDType::F32 && device.supports_dtype(FloatDType::F16);
+        Types { activations, products: half.then_some(FloatDType::F16) }
+    }
+}
+
 /// A linear layer, `y = x Wᵀ + b`, with W kept transposed (`[in, out]`) and b as a row (`[1, out]`).
 enum Linear {
-    /// 8-bit weights; the bias in f32. Multiplies in f32 and gives `output`, the activations' type.
-    Quantized { weight: Tensor<2>, bias: Option<Tensor<2>>, output: FloatDType },
+    /// 8-bit weights; the bias in f32. Multiplies in f32, or in `types.products`, and gives the activations' type.
+    Quantized { weight: Tensor<2>, bias: Option<Tensor<2>>, types: Types },
     /// Weights and bias in `dtype` (the activations' type, or f32).
     Plain { weight: Tensor<2>, bias: Option<Tensor<2>>, dtype: FloatDType },
 }
@@ -61,13 +85,13 @@ impl Linear {
     /// `x`: `[tokens, in]`. The result `[tokens, out]` in the activations' type (quantized) or the layer's own.
     fn forward(&self, x: Tensor<2>) -> Tensor<2> {
         match self {
-            Linear::Quantized { weight, bias, output } => {
-                let y = x.cast(FloatDType::F32).matmul(weight.clone());
+            Linear::Quantized { weight, bias, types } => {
+                let y = x.cast(types.products.unwrap_or(FloatDType::F32)).matmul(weight.clone()).cast(FloatDType::F32);
                 match bias {
                     Some(b) => y + b.clone(),
                     None => y,
                 }
-                .cast(*output)
+                .cast(types.activations)
             }
             Linear::Plain { weight, bias, dtype } => {
                 let y = x.cast(*dtype).matmul(weight.clone());
@@ -157,8 +181,7 @@ pub(crate) struct BurnTransformer {
     latent: usize,
     timesteps: usize,
     time_width: usize,
-    /// The activations' type between steps ([`activations`]).
-    activations: FloatDType,
+    types: Types,
     /// What a block passes on: the activations' type, or f32 in the light version.
     carried: FloatDType,
     /// Tokens the layers take at once; `None`: all of them ([`by_tokens`]).
@@ -191,14 +214,28 @@ fn card<const D: usize>(data: &TensorData, device: &Device) -> Tensor<D> {
 }
 
 impl HostLinear {
-    fn upload(&self, device: &Device, activations: FloatDType) -> Linear {
+    /// The same weights, 8-bit ones in memory that every upload reads where it is. A plain clone copies them first, which
+    /// took twice as long as sending them.
+    fn shared(self) -> HostLinear {
+        match self {
+            HostLinear::Quantized { weight, bias } => {
+                let (shape, dtype) = (weight.shape().clone(), weight.dtype());
+                HostLinear::Quantized { weight: TensorData::from_bytes(weight.into_bytes().shared(), shape, dtype), bias }
+            }
+            plain => plain,
+        }
+    }
+
+    fn upload(&self, device: &Device, types: Types) -> Linear {
         let row = |b: &TensorData| card::<1>(b, device).unsqueeze_dim::<2>(0);
         match self {
             HostLinear::Quantized { weight, bias } => {
-                Linear::Quantized { weight: card::<2>(weight, device).transpose(), bias: bias.as_ref().map(row), output: activations }
+                let weight = card::<2>(weight, device).transpose();
+                let products = types.products.filter(|_| weight.dims()[0].is_multiple_of(HALF_PRECISION_WIDTH));
+                Linear::Quantized { weight, bias: bias.as_ref().map(row), types: Types { products, ..types } }
             }
             HostLinear::Plain { weight, bias, kind } => {
-                let dtype = if *kind == Kind::F32 { FloatDType::F32 } else { activations };
+                let dtype = if *kind == Kind::F32 { FloatDType::F32 } else { types.activations };
                 Linear::Plain { weight: card::<2>(weight, device).cast(dtype).transpose(), bias: bias.as_ref().map(|b| row(b).cast(dtype)), dtype }
             }
         }
@@ -212,10 +249,10 @@ enum HostProjections {
 }
 
 impl HostProjections {
-    fn upload(&self, device: &Device, activations: FloatDType) -> Projections {
+    fn upload(&self, device: &Device, types: Types) -> Projections {
         match self {
-            HostProjections::Separate(layers) => Projections::Separate(Box::new(layers.each_ref().map(|l| l.upload(device, activations)))),
-            HostProjections::Joined(layer) => Projections::Joined(Box::new(layer.upload(device, activations))),
+            HostProjections::Separate(layers) => Projections::Separate(Box::new(layers.each_ref().map(|l| l.upload(device, types)))),
+            HostProjections::Joined(layer) => Projections::Joined(Box::new(layer.upload(device, types))),
         }
     }
 }
@@ -233,14 +270,23 @@ struct HostBlock {
 }
 
 impl HostBlock {
-    fn upload(&self, device: &Device, activations: FloatDType) -> Block {
+    /// The block with its 8-bit weights shared ([`HostLinear::shared`]).
+    fn shared(self) -> HostBlock {
+        let projections = match self.projections {
+            HostProjections::Separate(layers) => HostProjections::Separate(Box::new(layers.map(HostLinear::shared))),
+            HostProjections::Joined(layer) => HostProjections::Joined(Box::new(layer.shared())),
+        };
+        HostBlock { projections, out: self.out.shared(), ff_in: self.ff_in.shared(), ff_out: self.ff_out.shared(), ..self }
+    }
+
+    fn upload(&self, device: &Device, types: Types) -> Block {
         Block {
-            projections: self.projections.upload(device, activations),
-            out: self.out.upload(device, activations),
+            projections: self.projections.upload(device, types),
+            out: self.out.upload(device, types),
             query_norm: card(&self.query_norm, device),
             key_norm: card(&self.key_norm, device),
-            ff_in: self.ff_in.upload(device, activations),
-            ff_out: self.ff_out.upload(device, activations),
+            ff_in: self.ff_in.upload(device, types),
+            ff_out: self.ff_out.upload(device, types),
             modulation: card(&self.modulation, device),
             bias: card(&self.bias, device),
         }
@@ -265,12 +311,14 @@ pub(crate) struct HostTransformer {
     latent: usize,
     timesteps: usize,
     time_width: usize,
+    kernels: PcKernels,
 }
 
 impl HostTransformer {
     /// Reads the network from `weights` into the processor's memory, checking every name and shape against `config`.
-    pub(crate) fn read(weights: &mut Weights, config: &Config, quantize: bool) -> Result<HostTransformer, LoadError> {
-        Self::read_with(weights, config, quantize, Some)
+    pub(crate) fn read(weights: &mut Weights, config: &Config, quantize: bool, kernels: PcKernels) -> Result<HostTransformer, LoadError> {
+        let keep = |block: HostBlock| Some(if kernels == PcKernels::Fast { block.shared() } else { block });
+        Ok(HostTransformer { kernels, ..Self::read_with(weights, config, quantize, keep)? })
     }
 
     /// As [`HostTransformer::read`], handing each block to `keep` as it is read; the blocks it gives back are kept.
@@ -346,6 +394,7 @@ impl HostTransformer {
             latent: config.baked_latent_size,
             timesteps,
             time_width: config.time_dim,
+            kernels: PcKernels::Burn,
         })
     }
 
@@ -369,10 +418,10 @@ impl HostTransformer {
         stop: &dyn Fn() -> bool,
         progress: &dyn Fn(usize, usize),
     ) -> Result<Vec<f32>, Fault> {
-        let activations = activations(device);
-        let network = self.assemble(Vec::new(), device, activations, Some(TOKENS_AT_ONCE));
+        let types = Types::on(device, self.kernels);
+        let network = self.assemble(Vec::new(), device, types, Some(TOKENS_AT_ONCE));
         let uploaded = |b: &HostBlock| {
-            let block = b.upload(device, activations);
+            let block = b.upload(device, types);
             let _ = device.sync();
             block
         };
@@ -382,18 +431,18 @@ impl HostTransformer {
     }
 
     /// The network on `device` with `blocks` already there, its layers taking `at_once` tokens at a time.
-    fn assemble(&self, blocks: Vec<Block>, device: &Device, activations: FloatDType, at_once: Option<usize>) -> BurnTransformer {
+    fn assemble(&self, blocks: Vec<Block>, device: &Device, types: Types, at_once: Option<usize>) -> BurnTransformer {
         let network = BurnTransformer {
-            embed: self.embed.upload(device, activations),
+            embed: self.embed.upload(device, types),
             blocks,
             bridge: self
                 .bridge
                 .as_ref()
-                .map(|(layer, bias)| Bridge { layer: layer.upload(device, activations), bias: card::<1>(bias, device).unsqueeze_dim::<2>(0) }),
+                .map(|(layer, bias)| Bridge { layer: layer.upload(device, types), bias: card::<1>(bias, device).unsqueeze_dim::<2>(0) }),
             windows: self.bridge.as_ref().map(|_| Windows::new(self.latent / 2, device)),
             time_embed: card(&self.time_embed, device),
-            out_modulation: self.out_modulation.upload(device, activations),
-            out: self.out.upload(device, activations),
+            out_modulation: self.out_modulation.upload(device, types),
+            out: self.out.upload(device, types),
             cos: card(&self.cos, device),
             sin: card(&self.sin, device),
             width: self.width,
@@ -401,8 +450,8 @@ impl HostTransformer {
             latent: self.latent,
             timesteps: self.timesteps,
             time_width: self.time_width,
-            activations,
-            carried: if self.bridge.is_some() { FloatDType::F32 } else { activations },
+            types,
+            carried: if self.bridge.is_some() { FloatDType::F32 } else { types.activations },
             at_once,
             device: device.clone(),
         };
@@ -486,15 +535,15 @@ fn frequencies(n: usize) -> Vec<f32> {
 impl BurnTransformer {
     /// Reads the network from `weights` onto `device`, checking every name and shape against `config`. Each block's
     /// weights reach the card before the next is read, so the processor holds one block at a time.
-    pub(crate) fn load(weights: &mut Weights, config: &Config, device: &Device, quantize: bool) -> Result<BurnTransformer, LoadError> {
-        let activations = activations(device);
+    pub(crate) fn load(weights: &mut Weights, config: &Config, device: &Device, quantize: bool, kernels: PcKernels) -> Result<BurnTransformer, LoadError> {
+        let types = Types::on(device, kernels);
         let mut blocks = Vec::with_capacity(config.num_visual_blocks);
         let host = HostTransformer::read_with(weights, config, quantize, |b| {
-            blocks.push(b.upload(device, activations));
+            blocks.push(b.upload(device, types));
             let _ = device.sync();
             None
         })?;
-        Ok(host.assemble(blocks, device, activations, None))
+        Ok(host.assemble(blocks, device, types, None))
     }
 
     fn tokens(&self) -> usize {
@@ -507,7 +556,7 @@ impl BurnTransformer {
         let x = x.cast(FloatDType::F32);
         let (var, mean) = x.clone().var_mean_bias(1);
         let normed = (x - mean) / var.add_scalar(LAYER_NORM_EPS).sqrt();
-        (normed * scale.add_scalar(1.0) + shift).cast(self.activations)
+        (normed * scale.add_scalar(1.0) + shift).cast(self.types.activations)
     }
 
     /// `x + gate · y` in f32, in the type blocks pass on.
@@ -523,21 +572,26 @@ impl BurnTransformer {
         let Some(norm) = norm else { return x.swap_dims(0, 1).reshape([1, h, t, d]) };
         let x = x.cast(FloatDType::F32);
         let rms = x.clone().square().mean_dim(2).add_scalar(f64::from(f32::EPSILON)).sqrt();
-        let x = (x / rms * norm.clone().reshape([1, 1, d])).cast(self.activations);
+        let x = (x / rms * norm.clone().reshape([1, 1, d])).cast(self.types.activations);
         // Interleaved rotary positions: each pair (2i, 2i + 1) of a head turns by the token's angle i.
         let pairs = x.swap_dims(0, 1).cast(FloatDType::F32).reshape([h, t, d / 2, 2]);
         let even = pairs.clone().slice([0..h, 0..t, 0..d / 2, 0..1]);
         let odd = pairs.slice([0..h, 0..t, 0..d / 2, 1..2]);
         let turned = Tensor::cat(vec![even.clone() * self.cos.clone() - odd.clone() * self.sin.clone(), even * self.sin.clone() + odd * self.cos.clone()], 3);
-        turned.reshape([1, h, t, d]).cast(self.activations)
+        turned.reshape([1, h, t, d]).cast(self.types.activations)
     }
 
     /// Attention, `[1, heads, tokens, head]` each: over the whole tile, or over each token's neighbourhood.
     fn attention(&self, q: Tensor<4>, k: Tensor<4>, v: Tensor<4>) -> Tensor<4> {
+        let [q, k, v] = match self.types.products {
+            Some(products) => [q, k, v].map(|x| x.cast(products)),
+            None => [q, k, v],
+        };
         match &self.windows {
             Some(windows) => self.neighborhood_attention(windows, q, k, v),
             None => self.whole_attention(q, k, v),
         }
+        .cast(self.types.activations)
     }
 
     /// Each token attends to its window, a chunk of tokens at a time, all heads at once: 43 MB of scores in f32 at the
@@ -599,7 +653,7 @@ impl BurnTransformer {
             let x = self.residual(x, b.out.forward(a), part(2));
             let x = (x.cast(FloatDType::F32) + b.bias.clone().slice([row..row + 1, 0..w])).cast(self.carried);
             let n = self.modulate(x.clone(), part(3), part(4));
-            let f = gelu(b.ff_in.forward(n).cast(FloatDType::F32)).cast(self.activations);
+            let f = gelu(b.ff_in.forward(n).cast(FloatDType::F32)).cast(self.types.activations);
             [self.residual(x, b.ff_out.forward(f), part(5))]
         })?;
         Ok(x)
@@ -634,7 +688,7 @@ impl BurnTransformer {
             let (r, q, dy, dx, ch) = (token / g, token % g, f / (2 * c), (f / c) % 2, f % c);
             *p = latent[ch * l * l + (2 * r + dy) * l + 2 * q + dx];
         }
-        let x = Tensor::<2>::from_data(TensorData::new(patches, [g * g, 4 * c]), &self.device).cast(self.activations);
+        let x = Tensor::<2>::from_data(TensorData::new(patches, [g * g, 4 * c]), &self.device).cast(self.types.activations);
         let mut x = self.embed.forward(x).cast(self.carried);
         for (i, b) in blocks.enumerate() {
             if stop() {
@@ -642,7 +696,7 @@ impl BurnTransformer {
             }
             if let Some(bridge) = self.bridge.as_ref().filter(|_| i == BRIDGE_BLOCK) {
                 [x] = by_tokens(&self.device, self.at_once, [x], |[x]| {
-                    [x.clone().cast(FloatDType::F32) + bridge.layer.forward(x.cast(self.activations)).cast(FloatDType::F32) + bridge.bias.clone()]
+                    [x.clone().cast(FloatDType::F32) + bridge.layer.forward(x.cast(self.types.activations)).cast(FloatDType::F32) + bridge.bias.clone()]
                 })?;
             }
             x = self.block(b.borrow(), x, row)?;

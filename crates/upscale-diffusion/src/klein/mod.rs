@@ -20,7 +20,7 @@ mod sampler;
 use crate::card_memory;
 use crate::device::device;
 use crate::gguf::Gguf;
-use crate::runner::{Lease, card_failed, file_name, graphics_card_answers, guarded, no_card, on_card, tile_in, tile_out};
+use crate::runner::{Lease, PcKernels, card_failed, file_name, graphics_card_answers, guarded, no_card, on_card, tile_in, tile_out};
 use crate::vae::{Layers, Vae};
 use crate::weights::{Weights, WeightsError};
 use crate::{ENGINE, Turns};
@@ -247,7 +247,7 @@ impl LoadedKlein {
                 let job = Job { texts, grid, noise: &noise[..sampler::STEPS] };
                 let network = Network::load(&mut file, &job, &device, turns)?;
                 let layers = if turns == Turns::On { Layers::InStrips } else { Layers::Whole };
-                let vae = Vae::load(&mut vae_file, &device, LATENT, device.supports_dtype(FloatDType::F16), layers)?;
+                let vae = Vae::load(&mut vae_file, &device, LATENT, device.supports_dtype(FloatDType::F16), layers, PcKernels::Burn)?;
                 Ok((network, vae))
             })
             .ok_or_else(|| card_failed(&device, "loading the model"))?
