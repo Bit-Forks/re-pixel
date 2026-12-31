@@ -29,7 +29,7 @@ Mac's). Burn's shaders on Windows and Linux (WGSL) have no BF16, so there those 
 - **8-bit weights.** The blocks' linear layers are Burn's block-scaled 8-bit tensors (signed values, one f16 scale
   per 32), made from the very Q8_0 bytes Candle uses. There's no new file: the same 4.2 GB file, or the
   publisher's file quantized the same way as it is read. They are multiplied in f32 and rounded to BF16, as Candle
-  does; on Linux in f16 since 2026-12-30 ([below](#faster-kernels-on-linux)).
+  does; on Windows and Linux in f16 since the end of December 2026 ([below](#faster-kernels-on-windows-and-linux)).
 - **In f32:** layer norms, the RMS norms of queries and keys, the interleaved rotary positions, residuals and
   modulation.
 - **Attention:** Burn's plain attention (scores, softmax, product), in BF16. Since 2026-12-09 it takes one head at a
@@ -92,18 +92,21 @@ per tile measured on this Mac on 2026-12-06.
 - **On a Mac, Candle is a little faster:** about 10% per tile, and about 2¼ minutes less for the first tile of a
   session. Keeping Candle on Macs costs nothing, since both engines read the same file.
 - **On Windows and Linux, Burn is the route that needs nothing from NVIDIA** and works on AMD and Intel cards too.
-  On an RTX 3070 (8 GB), with the transformer taking turns with the VAE on the card, a tile takes about 45 s and
-  the card holds at most 5.2 GB after the first tile. Without BF16 there, the tiles are 40.7–43.8 dB from the
+  On an RTX 3070 (8 GB), with the transformer taking turns with the VAE on the card, a tile took about 45 s and
+  the card held at most 5.2 GB after the first tile; with the [faster kernels](#faster-kernels-on-windows-and-linux) it takes 12 s.
+  Without BF16 there, the tiles are 40.7–43.8 dB from the
   publisher's results, against 46–50 dB on the Mac ([2026-12-09-fine-detail-8gb-card-stage-2.md](../progress/2026-12-09-fine-detail-8gb-card-stage-2.md)).
 - **Possible later gains:**
-  - attention and the 8-bit products in f16 rather than BF16 and f32: done on Linux since 2026-12-30
-    ([below](#faster-kernels-on-linux));
+  - attention and the 8-bit products in f16 rather than BF16 and f32: done
+    ([below](#faster-kernels-on-windows-and-linux));
   - not tried: keeping the kernel measurements between sessions: Burn's `persistence` feature, off for the reason given in
     [hardware-support.md](../hardware-support.md).
 
-## Faster kernels on Linux
+<a id="faster-kernels-on-linux"></a>
 
-Since 2026-12-30 Fine detail on Linux uses other kernels on Burn than before (`PcKernels::Fast` in
+## Faster kernels on Windows and Linux
+
+Since 2026-12-30 on Linux and 2026-12-31 on Windows, Fine detail uses other kernels on Burn than before (`PcKernels::Fast` in
 `crates/upscale-diffusion/src/runner.rs`). teepean found the cause and the first remedy in
 [pull request 11](https://github.com/juansebsol/re-pixel/pull/11), and measured 7.5 s a tile instead of 56 s on an RTX 3090
 there. This is RePixel's own version, started from that approach.
@@ -159,9 +162,11 @@ then on no memory of that stream is used twice. With 4 GB free, the second tile 
 same trouble, but their smaller pieces got through. cubecl 0.12.0-pre.4 closes that mode after a failure too, which comes with Burn
 0.23.
 
-**One place decides.** `PcKernels::from_env` picks these kernels on Linux only. Windows takes the same route through WGSL and can be
-switched on there once it has been tested. Remove dust and scratches and Colorize have a switch of their own and use the same
-convolutions on Linux ([their page](dust-and-scratches.md#faster-on-linux)).
+**On Windows** Burn takes the same route through WGSL and gains the same way: a tile on an RTX 3070 takes 12 s instead of 45 s
+([measurements](../hardware-support.md#faster-fine-detail-on-windows-2026-12-31)).
+
+**One place decides.** `PcKernels::from_env` picks these kernels on Windows and Linux. Remove dust and scratches and Colorize have
+a switch of their own and use the same convolutions on Linux ([their page](dust-and-scratches.md#faster-on-linux)).
 
 ## Not done
 

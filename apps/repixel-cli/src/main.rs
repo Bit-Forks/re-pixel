@@ -141,7 +141,7 @@ struct SettingsArgs {
     /// noisy or compressed; needs a graphics card), web-photo (downscaled, recompressed web photos; needs a
     /// graphics card), art (drawings, anime, cartoons), text (screenshots and scans, 2× per pass; needs a
     /// graphics card) or fine-detail (a generative model that draws new detail at 1×, 2× or 4×; the slowest by
-    /// far, about 40 s a 1024-px tile on an M4 and 45 s on an RTX 3070, longer on smaller cards; a Mac with 16 GB
+    /// far, about 40 s a 1024-px tile on an M4 and 12 s on an RTX 3070, longer on smaller cards; a Mac with 16 GB
     /// of memory, or a Windows or Linux PC with 16 GB and a graphics card with 4 GB of its own: `models download fine-detail`;
     /// a PC with 8 GB runs its light version: `models download fine-detail-light`) [default: general].
     #[arg(long, value_enum)]

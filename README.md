@@ -135,7 +135,7 @@ what is missing.
 | Apple M4 | Fine detail | About 40 s per 1024-px tile |
 | Apple M5 Pro | Remove dust and scratches | About 18 s per 768-px tile, about 22 minutes for a 24-megapixel scan |
 | Apple M5 Pro | Colorize | About 18 s a picture of any size, about a minute for the first |
-| Windows 10, NVIDIA RTX 3070 (8 GB of VRAM) | Fine detail | About 45 s per 1024-px tile, 80 s for the first. Same speed with available VRAM limited to that of a 4 GB card; not yet tested on a 4 GB card |
+| Windows 10, NVIDIA RTX 3070 (8 GB of VRAM) | Fine detail | About 12 s per 1024-px tile, 44 s for the first, with under 3 GB of the VRAM for RePixel; not yet tested on a 4 GB card |
 | Windows 10, NVIDIA RTX 3070 (8 GB of VRAM) | Remove dust and scratches | Runs; not timed yet |
 | Windows 10, NVIDIA RTX 3070 (8 GB of VRAM) | Colorize | 1067 × 1600 in 3 to 3.6 minutes, loading the model included |
 | Linux, KDE on Wayland | The app | Runs |

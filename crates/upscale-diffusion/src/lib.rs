@@ -19,9 +19,9 @@
 //!   large layers in strips, so a card with 4 GB of its own is enough. Its activations are f32 there, since WGSL has no
 //!   bf16 ([`LoadedDiffusion::computes_in_bf16`]). RePixel offers the model on Windows and Linux PCs whose card has
 //!   that much (repixel-inference). `REPIXEL_FINE_DETAIL_ENGINE=burn` or `candle` picks an engine, for comparing them.
-//! - On Linux the VAE's convolutions run as matrix products, and the transformer's products and attention in f16 where the
-//!   card has it ([`PcKernels::Fast`]), after teepean's pull request 11. `REPIXEL_FINE_DETAIL_KERNELS=burn` or `fast` picks
-//!   the kernels on Burn, for comparing them.
+//! - On Windows and Linux the VAE's convolutions run as matrix products, and the transformer's products and attention in
+//!   f16 where the card has it ([`PcKernels::Fast`]), after teepean's pull request 11. `REPIXEL_FINE_DETAIL_KERNELS=burn`
+//!   or `fast` picks the kernels on Burn, for comparing them.
 //! - The publisher's lighter version of the model ([`Version::Light`]) runs the same way from its own transformer file
 //!   and the same VAE, with half the weights in memory.
 //! - Every call into Burn and Candle is guarded: a GPU failure is an error a person can read, not a crash. Cancel is

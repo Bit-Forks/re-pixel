@@ -143,8 +143,9 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
   kept as the fallback. On cards with plenty of memory, the transformer kept on the card between tiles, and perhaps its
   weights in bf16, chosen from the card's memory. Choosing the card (request 1) too.
 - **Today:** on a PC every Burn model runs through wgpu (Vulkan or DirectX 12). Its shaders (WGSL) have no bf16, and
-  its matrix products do not use NVIDIA's tensor cores. Fine detail takes about 45 s a tile on an RTX 3070 and 27.8 s on
-  the RTX 4090.
+  its matrix products do not use NVIDIA's tensor cores. Fine detail took about 45 s a tile on an RTX 3070 and 27.8 s on
+  the RTX 4090. With the faster kernels of the end of December 2026 it takes 12 s on the RTX 3070; the RTX 4090 has not been timed
+  with them.
 - **Their experiment** (0.3.0, everything behind environment variables, not run through `cargo xtask ci`): Fine
   detail at 4× on a 512-px crop of the sample took 2.7 s a tile on CUDA, 1.85 s with the transformer kept on the card,
   and 1.5 s with bf16 weights as well (13.5 GB of the card), against 27.8 s on Vulkan. Photo on the whole sample at 4×:

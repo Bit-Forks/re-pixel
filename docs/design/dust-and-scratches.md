@@ -59,7 +59,7 @@ through a layer of 3072 × 9216:
 - The weights still wait and travel in 4 bits. Once a block is on the card, its weights are unpacked there to f16. Only one block at
   a time is on the card, so this takes about 0.5 GB for a moment.
 - The products run in f16, everything between them stays in f32. Without f16 on the card, all of it stays in f32.
-- The VAE's convolutions are matrix products, as in [Fine detail](fine-detail-on-burn.md#faster-kernels-on-linux).
+- The VAE's convolutions are matrix products, as in [Fine detail](fine-detail-on-burn.md#faster-kernels-on-windows-and-linux).
 - The waiting weights are sent without copying them first.
 - cubecl measures the card's memory before the model is on it, as for Fine detail, and for one smaller size. Without that one, the
   first tile took 2 GB more for a moment, and failed with 3.3 GB of the card free.

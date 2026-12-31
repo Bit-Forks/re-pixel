@@ -63,9 +63,9 @@ pub struct Engine {
 
 /// What the fine-detail model takes before anything is measured here, in seconds: a tile, sustained, and what the first
 /// tile after the app starts adds. On a Mac as a base Apple M4 takes them (docs/design/kandinsky-imagesr.md, steps 1
-/// and 2); on Windows as an RTX 3070 takes them, the model taking turns on its card: 44–47 s a tile, and 124 s for the
-/// first, loading included (docs/progress/2026-12-09-fine-detail-on-pcs.md); on Linux as a Tesla T4 takes them,
-/// slower than most cards people have: 29 s a tile, and 88 s for the first, loading included
+/// and 2); on Windows as an RTX 3070 takes them: 12 s a tile, and for the first, loading included, 76 s in the first run
+/// and 44 s in the second (docs/progress/2026-12-31-fine-detail-faster-on-windows.md); on Linux as a Tesla T4 takes
+/// them, slower than most cards people have: 29 s a tile, and 88 s for the first, loading included
 /// (docs/progress/2026-12-30-fine-detail-faster-on-linux.md). The light version is given the same: its tiles took a little less on an
 /// Apple M5 Pro and 18 s on the T4, and neither an M4 nor an RTX 3070 has been timed with it.
 const FINE_DETAIL_TYPICAL: Timing = if cfg!(target_os = "macos") {
@@ -73,7 +73,7 @@ const FINE_DETAIL_TYPICAL: Timing = if cfg!(target_os = "macos") {
 } else if cfg!(target_os = "linux") {
     Timing { setup: 60.0, tile: 29.0 }
 } else {
-    Timing { setup: 80.0, tile: 45.0 }
+    Timing { setup: 40.0, tile: 12.0 }
 };
 
 impl Engine {
