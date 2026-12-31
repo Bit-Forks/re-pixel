@@ -11,8 +11,9 @@
 //!   row, its column, and its place in the instruction.
 //!
 //! The blocks' linear layers are Burn's block-scaled 4-bit tensors made from the file's very Q4_0 blocks (one f16 scale
-//! per 32 values), multiplied in f32, which gives the product of the unpacked weights to the bit. Everything else runs
-//! in f32 but the attention, which runs in f16 where the card has it.
+//! per 32 values), multiplied in f32, which gives the product of the unpacked weights to the bit. With
+//! [`PcKernels::Fast`] each block's are unpacked once they are on the card and multiplied in f16 ([`Products`]).
+//! Everything else runs in f32 but the attention, which runs in f16 where the card has it.
 //!
 //! On a graphics card with memory of its own the blocks wait in the processor's memory and go to the card one at a time
 //! ([`Turns::On`]), as Fine detail's do; crate::transformer_burn says why nothing is uploaded inside a stretch of
@@ -20,7 +21,7 @@
 
 use crate::gguf::{Gguf, Q4_BLOCK, Q4_BLOCK_BYTES, Stored, bf16};
 use crate::pieces::by_tokens;
-use crate::runner::{read, sync};
+use crate::runner::{PcKernels, read, sync};
 use crate::weights::WeightsError;
 use crate::{Fault, Turns};
 use burn::prelude::*;
@@ -111,7 +112,55 @@ enum Block<M, V> {
 }
 
 type HostBlock = Block<TensorData, TensorData>;
-type CardBlock = Block<Tensor<2>, Tensor<1>>;
+type CardBlock = Block<Layer, Tensor<1>>;
+
+/// How the blocks' layers are multiplied. Through WGSL Burn's fast kernels cannot read 4-bit weights: they take four
+/// numbers at a time, and the weights are packed eight to a word. What is left took 17 times as long on a Tesla T4 as the
+/// same product with the weights unpacked to f16.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Products {
+    /// By the 4-bit weights as the file has them, in f32.
+    FourBit,
+    /// By the weights unpacked on the card, in this type.
+    Unpacked(FloatDType),
+}
+
+impl Products {
+    /// The products for `device` with `kernels`.
+    fn on(device: &Device, kernels: PcKernels) -> Products {
+        match kernels {
+            PcKernels::Burn => Products::FourBit,
+            PcKernels::Fast if device.supports_dtype(FloatDType::F16) => Products::Unpacked(FloatDType::F16),
+            PcKernels::Fast => Products::Unpacked(FloatDType::F32),
+        }
+    }
+}
+
+/// A block's linear layer on the card: its weights, `[in, out]`, and how they are multiplied.
+struct Layer {
+    weight: Tensor<2>,
+    products: Products,
+}
+
+impl Layer {
+    fn new(data: &TensorData, device: &Device, products: Products) -> Layer {
+        let weight = matrix(data, device);
+        let weight = match products {
+            Products::Unpacked(dtype) if matches!(data.dtype(), DType::QFloat(_)) => weight.dequantize().cast(dtype),
+            Products::Unpacked(dtype) => weight.cast(dtype),
+            Products::FourBit => weight,
+        };
+        Layer { weight, products }
+    }
+
+    /// The layer's result for `x`, `[tokens, in]`, both in f32.
+    fn of(&self, x: Tensor<2>) -> Tensor<2> {
+        match self.products {
+            Products::Unpacked(FloatDType::F16) => x.cast(FloatDType::F16).matmul(self.weight.clone()).cast(FloatDType::F32),
+            _ => x.matmul(self.weight.clone()),
+        }
+    }
+}
 
 /// A matrix on `device`, turned to `[in, out]`.
 fn matrix(data: &TensorData, device: &Device) -> Tensor<2> {
@@ -119,23 +168,44 @@ fn matrix(data: &TensorData, device: &Device) -> Tensor<2> {
 }
 
 impl HostBlock {
-    fn upload(&self, device: &Device) -> CardBlock {
+    /// The block with its weights in memory that every upload reads where it is; a plain clone copies them first.
+    fn shared(self) -> HostBlock {
+        let share = |data: TensorData| {
+            let (shape, dtype) = (data.shape().clone(), data.dtype());
+            TensorData::from_bytes(data.into_bytes().shared(), shape, dtype)
+        };
+        match self {
+            Block::Double(streams) => Block::Double(Box::new(streams.map(|s| Stream {
+                query_key_value: share(s.query_key_value),
+                out: share(s.out),
+                widen: share(s.widen),
+                narrow: share(s.narrow),
+                ..s
+            }))),
+            Block::Single { query_key_value, widen, query_norm, key_norm, narrow } => {
+                Block::Single { query_key_value: share(query_key_value), widen: share(widen), query_norm, key_norm, narrow: share(narrow) }
+            }
+        }
+    }
+
+    fn upload(&self, device: &Device, products: Products) -> CardBlock {
+        let layer = |data: &TensorData| Layer::new(data, device, products);
         let row = |data: &TensorData| Tensor::<1>::from_data(data.clone(), device);
         let block = match self {
             Block::Double(streams) => Block::Double(Box::new(streams.each_ref().map(|s| Stream {
-                query_key_value: matrix(&s.query_key_value, device),
+                query_key_value: layer(&s.query_key_value),
                 query_norm: row(&s.query_norm),
                 key_norm: row(&s.key_norm),
-                out: matrix(&s.out, device),
-                widen: matrix(&s.widen, device),
-                narrow: matrix(&s.narrow, device),
+                out: layer(&s.out),
+                widen: layer(&s.widen),
+                narrow: layer(&s.narrow),
             }))),
             Block::Single { query_key_value, widen, query_norm, key_norm, narrow } => Block::Single {
-                query_key_value: matrix(query_key_value, device),
-                widen: matrix(widen, device),
+                query_key_value: layer(query_key_value),
+                widen: layer(widen),
                 query_norm: row(query_norm),
                 key_norm: row(key_norm),
-                narrow: matrix(narrow, device),
+                narrow: layer(narrow),
             },
         };
         let _ = device.sync();
@@ -309,6 +379,7 @@ pub(crate) struct Network {
     grid: usize,
     /// The attention's type.
     half: FloatDType,
+    products: Products,
     /// Tokens the layers take at once; `None`: all of them ([`by_tokens`]).
     at_once: Option<usize>,
     device: Device,
@@ -346,8 +417,8 @@ fn angles(head: usize, text: usize, grid: usize) -> Vec<f32> {
 impl Network {
     /// Reads the network from `file` for `job`, its blocks on `device` or waiting in the processor's memory as `turns`
     /// says.
-    pub(crate) fn load(file: &mut Gguf, job: &Job<'_>, device: &Device, turns: Turns) -> Result<Network, WeightsError> {
-        let shape = Shape::read(file)?;
+    pub(crate) fn load(file: &mut Gguf, job: &Job<'_>, device: &Device, turns: Turns, kernels: PcKernels) -> Result<Network, WeightsError> {
+        let (shape, products) = (Shape::read(file)?, Products::on(device, kernels));
         let Shape { width, head, patch, .. } = shape;
         let numbers = job.texts[0].len();
         if numbers == 0 || !numbers.is_multiple_of(width) || job.texts.iter().any(|t| t.len() != numbers) {
@@ -358,9 +429,10 @@ impl Network {
         let mut reader = Reader { file, shape };
         let (image_in, image_out) = (reader.matrix("img_in.weight", width, patch)?, reader.matrix("final_layer.linear.weight", patch, width)?);
         // On the card, each block's weights reach it before the next is read, so the processor holds one at a time.
+        let keep = |block: HostBlock| if kernels == PcKernels::Fast { block.shared() } else { block };
         let blocks = match turns {
-            Turns::Off => Blocks::Card((0..shape.blocks()).map(|i| Ok(reader.block(i)?.upload(device))).collect::<Result<_, WeightsError>>()?),
-            Turns::On => Blocks::Host((0..shape.blocks()).map(|i| reader.block(i)).collect::<Result<_, _>>()?),
+            Turns::Off => Blocks::Card((0..shape.blocks()).map(|i| Ok(reader.block(i)?.upload(device, products))).collect::<Result<_, WeightsError>>()?),
+            Turns::On => Blocks::Host((0..shape.blocks()).map(|i| reader.block(i).map(keep)).collect::<Result<_, _>>()?),
         };
         let angles = angles(head, text, job.grid);
         let tokens = text + 2 * job.grid * job.grid;
@@ -377,6 +449,7 @@ impl Network {
             sin: turned(f32::sin),
             grid: job.grid,
             half: if device.supports_dtype(FloatDType::F16) { FloatDType::F16 } else { FloatDType::F32 },
+            products,
             at_once: (turns == Turns::On).then_some(TOKENS_AT_ONCE),
             device: device.clone(),
         };
@@ -447,17 +520,17 @@ impl Network {
 
     /// One double block: the picture's tokens and the instruction's, after it. Only the attention reads across tokens;
     /// what comes before and after it goes by [`by_tokens`], here and in a single block.
-    fn double(&self, [image, text]: &[Stream<Tensor<2>, Tensor<1>>; 2], x: Tensor<2>, y: Tensor<2>, step: &CardStep) -> Result<[Tensor<2>; 2], Fault> {
+    fn double(&self, [image, text]: &[Stream<Layer, Tensor<1>>; 2], x: Tensor<2>, y: Tensor<2>, step: &CardStep) -> Result<[Tensor<2>; 2], Fault> {
         let ([pictures, width], [words, _]) = (x.dims(), y.dims());
-        let read = |s: &Stream<Tensor<2>, Tensor<1>>, x: Tensor<2>, [shift, scale, ..]: &[Tensor<2>; 6]| -> Result<[Tensor<3>; 3], Fault> {
-            let [joint] = by_tokens(&self.device, self.at_once, [x], |[x]| [Self::modulate(x, shift, scale).matmul(s.query_key_value.clone())])?;
+        let read = |s: &Stream<Layer, Tensor<1>>, x: Tensor<2>, [shift, scale, ..]: &[Tensor<2>; 6]| -> Result<[Tensor<3>; 3], Fault> {
+            let [joint] = by_tokens(&self.device, self.at_once, [x], |[x]| [s.query_key_value.of(Self::modulate(x, shift, scale))])?;
             Ok(self.split(joint, &s.query_norm, &s.key_norm))
         };
-        let write = |s: &Stream<Tensor<2>, Tensor<1>>, x: Tensor<2>, a: Tensor<2>, [_, _, gate, shift, scale, last]: &[Tensor<2>; 6]| {
+        let write = |s: &Stream<Layer, Tensor<1>>, x: Tensor<2>, a: Tensor<2>, [_, _, gate, shift, scale, last]: &[Tensor<2>; 6]| {
             by_tokens(&self.device, self.at_once, [x, a], |[x, a]| {
-                let x = x + a.matmul(s.out.clone()) * gate.clone();
-                let hidden = self.gated(Self::modulate(x.clone(), shift, scale).matmul(s.widen.clone()));
-                [x + hidden.matmul(s.narrow.clone()) * last.clone()]
+                let x = x + s.out.of(a) * gate.clone();
+                let hidden = self.gated(s.widen.of(Self::modulate(x.clone(), shift, scale)));
+                [x + s.narrow.of(hidden) * last.clone()]
             })
         };
         let [for_image, for_text] = &step.double;
@@ -484,12 +557,12 @@ impl Network {
                 // out again for each piece otherwise.
                 let shared = self.at_once.is_none().then(|| Self::modulate(x.clone(), shift, scale));
                 let norm = |x: Tensor<2>| shared.clone().unwrap_or_else(|| Self::modulate(x, shift, scale));
-                let [joint] = by_tokens(&self.device, self.at_once, [x.clone()], |[x]| [norm(x).matmul(query_key_value.clone())])?;
+                let [joint] = by_tokens(&self.device, self.at_once, [x.clone()], |[x]| [query_key_value.of(norm(x))])?;
                 let a = self.attend(self.split(joint, query_norm, key_norm));
                 self.wait_in_pieces()?;
                 let [x] = by_tokens(&self.device, self.at_once, [x, a], |[x, a]| {
-                    let hidden = self.gated(norm(x.clone()).matmul(widen.clone()));
-                    [x + Tensor::cat(vec![a, hidden], 1).matmul(narrow.clone()) * gate.clone()]
+                    let hidden = self.gated(widen.of(norm(x.clone())));
+                    [x + narrow.of(Tensor::cat(vec![a, hidden], 1)) * gate.clone()]
                 })?;
                 Ok(State { pictures: state.pictures, words: state.words, joined: Some(x) })
             }
@@ -506,7 +579,7 @@ impl Network {
         if noisy.len() != squares * patch || source.len() != noisy.len() {
             return Err(unfit());
         }
-        let card = |b: &HostBlock| b.upload(&self.device);
+        let card = |b: &HostBlock| b.upload(&self.device, self.products);
         // Nothing is uploaded once the step has queued work: the first block goes to the card before the tokens do.
         let first = match &self.blocks {
             Blocks::Host(blocks) => blocks.first().map(card),

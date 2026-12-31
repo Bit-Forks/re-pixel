@@ -136,8 +136,8 @@ what is missing.
 | Windows 10, NVIDIA RTX 3070 (8 GB of VRAM) | Colorize | 1067 × 1600 in 3 to 3.6 minutes, loading the model included |
 | Linux, KDE on Wayland | The app | Runs |
 | Ubuntu 24.04, NVIDIA Tesla T4 (15 GB of VRAM) | Fine detail | About 29 s per 1024-px tile (light version 18 s), 63 s for the first, also with 4 GB of the VRAM free |
-| Ubuntu 24.04, NVIDIA Tesla T4 (15 GB of VRAM) | Remove dust and scratches | About 8 minutes per 768-px tile |
-| Ubuntu 24.04, NVIDIA Tesla T4 (15 GB of VRAM) | Colorize | 1067 × 1600 in 8.6 minutes, loading the model included |
+| Ubuntu 24.04, NVIDIA Tesla T4 (15 GB of VRAM) | Remove dust and scratches | About 43 s per 768-px tile, 88 s for the first, also with 4 GB of the VRAM free |
+| Ubuntu 24.04, NVIDIA Tesla T4 (15 GB of VRAM) | Colorize | 1067 × 1600 in 1 min 51 s, loading the model included |
 | Linux, AMD Radeon RX 7900 XT (community test) | Fine detail | 410 × 531 → 1640 × 2124 (4×) in 429 s |
 | Linux, NVIDIA RTX 3090 (community test) | Fine detail | 56–58 s per 1024-px tile, 97 s for the first, with the code of 2026-12-12 |
 

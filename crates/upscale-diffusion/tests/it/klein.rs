@@ -7,7 +7,7 @@ use craft_ai_core::{CapabilityId, ErrorKind, InputRole, Payload, Request};
 use craft_ai_engine::testing::check_runner_paced;
 use craft_ai_engine::{LoadedModel, RunContext};
 use repixel_upscale_diffusion::{
-    EDIT_PARAM, Edit, Instruction, Instructions, KLEIN_CAPABILITY, KLEIN_FILE, KLEIN_TILE, KLEIN_VAE_FILE, KleinRunner, LoadedKlein, Turns,
+    EDIT_PARAM, Edit, Instruction, Instructions, KLEIN_CAPABILITY, KLEIN_FILE, KLEIN_TILE, KLEIN_VAE_FILE, KleinRunner, LoadedKlein, PcKernels, Turns,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -87,9 +87,10 @@ impl Toy {
         t.bf16("img_in.weight", WIDTH, PATCH, 0.1);
         t.bf16("time_in.in_layer.weight", WIDTH, 256, 0.1);
         t.bf16("time_in.out_layer.weight", WIDTH, WIDTH, 0.1);
-        t.bf16("double_stream_modulation_img.lin.weight", 6 * WIDTH, WIDTH, 0.1);
-        t.bf16("double_stream_modulation_txt.lin.weight", 6 * WIDTH, WIDTH, 0.1);
-        t.bf16("single_stream_modulation.lin.weight", 3 * WIDTH, WIDTH, 0.1);
+        // Large enough that the picture shows a mistake in the blocks' layers: their gates come from here.
+        t.bf16("double_stream_modulation_img.lin.weight", 6 * WIDTH, WIDTH, 3.0);
+        t.bf16("double_stream_modulation_txt.lin.weight", 6 * WIDTH, WIDTH, 3.0);
+        t.bf16("single_stream_modulation.lin.weight", 3 * WIDTH, WIDTH, 3.0);
         t.bf16("final_layer.adaLN_modulation.1.weight", 2 * WIDTH, WIDTH, 0.1);
         t.bf16("final_layer.linear.weight", PATCH, WIDTH, 0.1);
         for stream in ["img", "txt"] {
@@ -203,6 +204,27 @@ fn taking_turns_on_the_card_draws_the_same_tile() {
         let draw = |loaded: &LoadedKlein| loaded.draw_rgb(&scene(tile), Edit::RemoveDust).unwrap();
         let db = psnr(&draw(&turns), &draw(&kept));
         eprintln!("taking turns, {tile}-px tile: {db:.1} dB from everything on the card");
+        assert!(db > 45.0, "only rounding may differ on a {tile}-px tile: {db:.1} dB");
+    }
+}
+
+/// The VAE's convolutions as matrix products and the network's weights unpacked on the card, in f16 where the card has it,
+/// against Burn's own kernels, whose layers go over the tokens in pieces on the larger tile.
+#[test]
+fn the_fast_kernels_for_a_pc_draw_the_same_dust_tile() {
+    if !gpu() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let weights = model(dir.path());
+    let _alone = tuning_alone();
+    for tile in [TILE, 384] {
+        let [fast, burns] = [PcKernels::Fast, PcKernels::Burn].map(|k| {
+            let loaded = runner_for(tile).load_with_kernels(&weights, Turns::On, k).unwrap();
+            loaded.draw_rgb(&scene(tile), Edit::RemoveDust).unwrap()
+        });
+        let db = psnr(&fast, &burns);
+        eprintln!("the fast kernels, {tile}-px tile: {db:.1} dB from Burn's own");
         assert!(db > 45.0, "only rounding may differ on a {tile}-px tile: {db:.1} dB");
     }
 }

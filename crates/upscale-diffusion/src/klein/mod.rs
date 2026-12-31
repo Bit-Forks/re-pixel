@@ -7,8 +7,8 @@
 //!   `dust`) or the colours (its `colorize`).
 //! - Two steps from the same noise every time, so a tile always gives the same result.
 //! - The transformer runs on Burn on every computer, from the 4-bit file as it is published (2.5 GB), which the
-//!   graphics card multiplies without unpacking. Off the Mac it takes turns with the VAE ([`Turns`]), as Fine detail's
-//!   does. The VAE is Fine detail's code with this model's weights.
+//!   graphics card multiplies as it is, or on Linux unpacked a block at a time ([`kernels`]). Off the Mac it takes turns
+//!   with the VAE ([`Turns`]), as Fine detail's does. The VAE is Fine detail's code with this model's weights.
 //! - The model takes its instruction as the output of an 8 GB text model. RePixel only ever gives it one of two, so that
 //!   output, worked out once for each, ships with it ([`Instruction`]) and the text model does not.
 //! - The network is RePixel's own, written from the published architecture. The design and measurements are in
@@ -20,7 +20,7 @@ mod sampler;
 use crate::card_memory;
 use crate::device::device;
 use crate::gguf::Gguf;
-use crate::runner::{Lease, PcKernels, card_failed, file_name, graphics_card_answers, guarded, no_card, on_card, tile_in, tile_out};
+use crate::runner::{Lease, PcKernels, card_failed, file_name, graphics_card_answers, guarded, measure_memory, no_card, on_card, tile_in, tile_out};
 use crate::vae::{Layers, Vae};
 use crate::weights::{Weights, WeightsError};
 use crate::{ENGINE, Turns};
@@ -60,6 +60,10 @@ const MAX_VAE_BYTES: u64 = 1 << 30;
 /// its step, or the VAE in strips). From a 768-px tile's peaks on a Mac: 3.8 GB and 2.0 GB with the weights.
 const WORKING_BYTES_PER_PIXEL: u64 = 2048;
 const STRIP_WORKING_BYTES_PER_PIXEL: u64 = 2816;
+
+/// The sums [`measure_memory`] makes for this model: 32 kB to 128 MB. A tile has the 32 kB measured too, which Fine detail's
+/// does not: without it a Tesla T4 held 2 GB more for a moment, and with 3.3 GB free the tile failed.
+const MEASURED_SUMS: std::ops::RangeInclusive<u32> = 13..=25;
 
 /// The request option that says which [`Edit`] to make, by its name; [`Edit::RemoveDust`] when it is left out.
 pub const EDIT_PARAM: &str = "edit";
@@ -158,7 +162,12 @@ impl KleinRunner {
     /// Loads the VAE file at `vae` with the transformer ([`KLEIN_FILE`]) beside it. `turns`: whether the transformer
     /// takes turns with the VAE on the card.
     pub fn load_taking_turns(&self, vae: &Path, turns: Turns) -> Result<LoadedKlein, AiError> {
-        LoadedKlein::load(vae, &self.instructions, self.tile, turns)
+        self.load_with_kernels(vae, turns, kernels())
+    }
+
+    /// As [`KleinRunner::load_taking_turns`], with the card's work done by `kernels`.
+    pub fn load_with_kernels(&self, vae: &Path, turns: Turns, kernels: PcKernels) -> Result<LoadedKlein, AiError> {
+        LoadedKlein::load(vae, &self.instructions, self.tile, turns, kernels)
     }
 }
 
@@ -182,6 +191,17 @@ impl ModelRunner for KleinRunner {
 
     fn memory_needed(&self, weights: &Path) -> Option<u64> {
         memory_for(weights, self.tile, Turns::for_this_computer())
+    }
+}
+
+/// The kernels for this computer: [`PcKernels::Fast`] on Linux, the only system they have been measured on with this model.
+/// `REPIXEL_DUST_KERNELS` set to `burn` or `fast` overrides it, for comparing.
+fn kernels() -> PcKernels {
+    match std::env::var("REPIXEL_DUST_KERNELS").as_deref() {
+        Ok("burn") => PcKernels::Burn,
+        Ok("fast") => PcKernels::Fast,
+        _ if cfg!(target_os = "linux") => PcKernels::Fast,
+        _ => PcKernels::Burn,
     }
 }
 
@@ -219,7 +239,7 @@ pub struct LoadedKlein {
 }
 
 impl LoadedKlein {
-    fn load(vae_path: &Path, instructions: &Instructions, tile: u32, turns: Turns) -> Result<LoadedKlein, AiError> {
+    fn load(vae_path: &Path, instructions: &Instructions, tile: u32, turns: Turns, kernels: PcKernels) -> Result<LoadedKlein, AiError> {
         let side = tile as usize;
         if side == 0 || !side.is_multiple_of(TOKEN_PIXELS) {
             return Err(AiError::invalid(format!("A tile's side must be a multiple of {TOKEN_PIXELS} pixels.")));
@@ -241,13 +261,16 @@ impl LoadedKlein {
         let noise = sampler::schedule(grid * grid);
         let stream = Lease::take();
         let device = device();
+        if kernels == PcKernels::Fast {
+            measure_memory(&device, MEASURED_SUMS);
+        }
         let (network, vae) = stream.executes(|| {
             guarded(|| {
                 let texts = [&instructions.remove_dust.tokens, &instructions.colorize.tokens].map(Vec::as_slice);
                 let job = Job { texts, grid, noise: &noise[..sampler::STEPS] };
-                let network = Network::load(&mut file, &job, &device, turns)?;
+                let network = Network::load(&mut file, &job, &device, turns, kernels)?;
                 let layers = if turns == Turns::On { Layers::InStrips } else { Layers::Whole };
-                let vae = Vae::load(&mut vae_file, &device, LATENT, device.supports_dtype(FloatDType::F16), layers, PcKernels::Burn)?;
+                let vae = Vae::load(&mut vae_file, &device, LATENT, device.supports_dtype(FloatDType::F16), layers, kernels)?;
                 Ok((network, vae))
             })
             .ok_or_else(|| card_failed(&device, "loading the model"))?
