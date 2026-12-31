@@ -102,9 +102,13 @@ Get the latest version from [Releases](https://github.com/juansebsol/re-pixel/re
 |---|---|---|
 | macOS, Apple silicon | `.dmg` | Open it and drag RePixel to Applications. |
 | Windows x64, ARM64 | `.msi`, `-portable.zip` | Installs for the current user, no administrator needed. The `.zip` runs without installing. |
-| Linux x86_64, aarch64 | `.deb`, `.rpm`, `.tar.gz` | Needs glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 or later. |
+| Linux x86_64, aarch64 | `.deb`, `.rpm`, `.AppImage`, `.tar.gz` | Needs glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 or later. The `.AppImage` (in versions after 0.7.0) runs without installing. |
 
 The Windows ARM64 and Linux aarch64 versions have only been tested on GitHub's machines, which have no graphics card.
+
+Before you open the `.AppImage`, allow it to run: `chmod +x RePixel-*.AppImage`, or Properties → Executable in your file manager. If it
+says that it cannot be mounted, FUSE is missing: install it (`fuse3`), or start the file with `--appimage-extract-and-run`. The
+`appimage-starter-source` download is source code for developers; you do not need it.
 
 The apps are not signed with a developer certificate yet, so the first launch asks you to confirm. On macOS, go to
 System Settings → Privacy & Security → Open Anyway. On Windows, choose More info → Run anyway.
@@ -146,7 +150,8 @@ release: [docs/speed.md](docs/speed.md).
 
 ## Command line
 
-`repixel-cli` comes with the Windows and Linux packages; on a Mac, build it from source.
+`repixel-cli` comes with the Windows and Linux packages; on a Mac, build it from source. In the AppImage, write
+`./RePixel-<version>-linux-<arch>.AppImage --cli` in place of `repixel-cli`.
 
 ```bash
 repixel-cli models download general                     # install a model

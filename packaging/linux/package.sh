@@ -7,8 +7,12 @@
 #   RePixel-<version>-linux-<arch>.tar.gz   the programs with their menu entry and icons, to unpack anywhere
 #   RePixel-<version>-linux-<arch>.deb      for Debian, Ubuntu, Mint and others
 #   RePixel-<version>-linux-<arch>.rpm      for Fedora, openSUSE, RHEL and others
+#   RePixel-<version>-linux-<arch>.AppImage one file that runs without installing
+#   RePixel-<version>-appimage-starter-source.tar   (on x86_64 only, for both processors) the source of the program that
+#                                           starts the AppImage; its licence asks for it wherever the AppImage is offered
 #
-# Needs cargo, readelf and objdump (binutils), and nfpm (MIT, https://nfpm.goreleaser.com) for the .deb and the .rpm.
+# Needs cargo, readelf and objdump (binutils), curl, and nfpm (MIT, https://nfpm.goreleaser.com) for the .deb and the
+# .rpm. For the AppImage it downloads the AppImage project's tool and starter, at fixed versions with checked sums.
 # Build on an old distribution (CI: Ubuntu 22.04, glibc 2.35) so the programs run there and on anything newer; the
 # script stops if they need a newer glibc than the packages say. desktop-file-validate (desktop-file-utils) and
 # appstreamcli (appstream) check the menu entry and the software-centre description when they are installed.
@@ -93,7 +97,8 @@ fi
 "$stage/usr/bin/repixel-cli" --version
 
 mkdir -p "$dist"
-rm -f "$dist/$base.tar.gz" "$dist/$base.deb" "$dist/$base.rpm"
+starter_source="$name-$version-appimage-starter-source.tar"
+rm -f "$dist/$base.tar.gz" "$dist/$base.deb" "$dist/$base.rpm" "$dist/$base.AppImage" "$dist/$starter_source"
 
 # The .tar.gz: the same layout without /usr, so bin/repixel runs from wherever it is unpacked.
 mkdir -p "$work/tar"
@@ -109,5 +114,76 @@ for format in deb rpm; do
   nfpm package -f "$work/nfpm.yaml" -p "$format" -t "$dist/$base.$format"
 done
 
+# The AppImage: the same files behind the AppImage project's starter, type2-runtime. The starter contains libfuse
+# (LGPL-2.1), which docs/decisions/0010-appimage-starter.md allows for this use only. For a newer one, first read what is
+# inside it and its licences again, then change these, the source list below and appimage/starter/ together. Without
+# --runtime-file, appimagetool would download whichever starter is newest.
+appimagetool_version="1.9.1"
+starter_version="20251108"
+case "$arch" in
+  x86_64)
+    appimagetool_sha256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+    starter_sha256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+    ;;
+  aarch64)
+    appimagetool_sha256="f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158"
+    starter_sha256="00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444"
+    ;;
+esac
+downloads="$target/linux-downloads"
+mkdir -p "$downloads"
+
+# Downloads $1 as $2 in $downloads, unless it is there, and stops if its SHA-256 is not $3.
+fetch() {
+  local file="$downloads/$2"
+  if [[ -f "$file" ]] && echo "$3  $file" | sha256sum --check --status; then return; fi
+  curl --proto '=https' -fsSL --retry 3 --retry-all-errors -o "$file.part" "$1"
+  if ! echo "$3  $file.part" | sha256sum --check --status; then
+    echo "error: $1 is not the file this script expects: its SHA-256 is not $3" >&2
+    exit 1
+  fi
+  mv "$file.part" "$file"
+}
+
+appimagetool="appimagetool-$appimagetool_version-$arch.AppImage"
+starter="type2-runtime-$starter_version-$arch"
+github="https://github.com"
+fetch "$github/AppImage/appimagetool/releases/download/$appimagetool_version/appimagetool-$arch.AppImage" "$appimagetool" "$appimagetool_sha256"
+fetch "$github/AppImage/type2-runtime/releases/download/$starter_version/runtime-$arch" "$starter" "$starter_sha256"
+chmod +x "$downloads/$appimagetool"
+
+# The starter's notice and licence texts, for the AppImage and for the source beside it.
+notices="$work/appimage-starter-$starter_version"
+install -Dm644 -t "$notices" "$here"/appimage/starter/*.txt
+sed "s/@VERSION@/$version/g" "$here/appimage/starter/NOTICE.txt.in" >"$notices/NOTICE.txt"
+
+appdir="$work/$name.AppDir"
+cp -R "$stage" "$appdir"
+install -m755 "$here/appimage/AppRun" "$appdir/AppRun"
+cp "$stage/usr/share/applications/$app_id.desktop" "$stage/usr/share/icons/hicolor/256x256/apps/$app_id.png" "$appdir/"
+ln -s "$app_id.png" "$appdir/.DirIcon"
+cp -R "$notices" "$appdir/usr/share/doc/repixel/appimage-starter"
+# appimagetool is an AppImage too: extracting it first lets it run where there is no FUSE, as in CI.
+ARCH="$arch" APPIMAGE_EXTRACT_AND_RUN=1 "$downloads/$appimagetool" --no-appstream --runtime-file "$downloads/$starter" \
+  "$appdir" "$dist/$base.AppImage"
+
+# The starter's source, passed on as it was published. It is the same for both processors, so one build writes it.
+if [[ "$arch" = x86_64 ]]; then
+  while read -r sha256 file url; do
+    fetch "$url" "$file" "$sha256"
+    cp "$downloads/$file" "$notices/"
+  done <<SOURCES
+f5fec23be76e50e2445ed2d018bac49b367490fc483c62c4637e99ec705d27ba type2-runtime-20251108.tar.gz $github/AppImage/type2-runtime/archive/dd6cebedcbddde9c82f89b011e8e1d40b6e43868.tar.gz
+70589cfd5e1cff7ccd6ac91c86c01be340b227285c5e200baa284e401eea2ca0 fuse-3.15.0.tar.xz $github/libfuse/libfuse/releases/download/fuse-3.15.0/fuse-3.15.0.tar.xz
+db0238c5981dabbd80ee09ae15387f390091668ca060a7bc38047912491443d3 squashfuse-0.5.2.tar.gz $github/vasi/squashfuse/archive/0.5.2.tar.gz
+8c29e06cf42aacc1eafc4077ae2ec6c6fcb96a626157e0593d5e82a34fd403c1 zstd-1.5.6.tar.gz $github/facebook/zstd/releases/download/v1.5.6/zstd-1.5.6.tar.gz
+9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23 zlib-1.3.1.tar.gz $github/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz
+0eed39319f139afde8515010ff59baf24de9e47ea316a315398e8027d198202d mimalloc-2.1.7.tar.gz $github/microsoft/mimalloc/archive/v2.1.7/mimalloc-2.1.7.tar.gz
+a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4 musl-1.2.5.tar.gz https://musl.libc.org/releases/musl-1.2.5.tar.gz
+SOURCES
+  tar -C "$work" -cf "$dist/$starter_source" "$(basename "$notices")"
+  echo "wrote $dist/$starter_source"
+fi
+
 echo "Done:"
-ls -lh "$dist/$base".*
+ls -lh "$dist/$name-$version"-*

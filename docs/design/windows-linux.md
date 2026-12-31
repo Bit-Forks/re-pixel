@@ -112,7 +112,10 @@ when the shared signing secrets are set and skips signing otherwise, as the Craf
   - icons at the usual sizes;
   - AppStream metadata;
   - dependencies: `libc6`, `libxkbcommon0`, and `libvulkan1 | libegl1`; Wayland and X11 libraries recommended.
-- **Later:** a Flatpak, through Flathub's review, which people have asked for (2026-12-11), instead of an AppImage.
+- `.AppImage`: the same files in one file that runs without installing, asked for on 2026-12-18
+  ([decision 0010](../decisions/0010-appimage-starter.md)).
+- **Later:** a Flatpak, through Flathub's review, which people have asked for (2026-12-11). It is offered beside the
+  AppImage, not instead of it: a Flatpak is installed and updated through Flathub.
   It needs the shared AI folder (`~/.config/ArtCraft`) and the graphics card granted through the sandbox, and the
   window's Linux app id (now `repixel`) to match the package's (`io.github.juansebsol.repixel`).
 
@@ -219,7 +222,7 @@ Candle on a Mac ([fine-detail-on-burn.md](fine-detail-on-burn.md)).
    - Documents: building on Windows and Linux in [development.md](../development.md).
 8. **Later, each on its own:**
    - signing;
-   - AppImage and Flatpak;
+   - AppImage (built 2026-12-30) and Flatpak;
    - winget and Flathub listings.
 
 ## Risks
@@ -245,7 +248,8 @@ Candle on a Mac ([fine-detail-on-burn.md](fine-detail-on-burn.md)).
    - **For whom:** this user only, with no administrator prompt.
    - **Dialogs:** a plain MSI, showing only Windows' own progress bar and shipping nothing but RePixel's files. WiX's
      dialog extension would add its own code (MS-RL, not on the Craft list) to the installer.
-4. **Linux formats.** Recommended: `.deb`, `.rpm` and `.tar.gz` first; AppImage and Flatpak later.
+4. **Linux formats.** Recommended: `.deb`, `.rpm` and `.tar.gz` first; AppImage and Flatpak later. The owner
+   decided on the AppImage on 2026-12-30.
 5. **Windows on ARM.** Decided on 2026-12-08: built too (GitHub's ARM runners are free for public repositories),
    marked as not measured.
 6. **Fine detail on PCs.** Decided on 2026-12-07:

@@ -8,7 +8,7 @@ workflow collects. The app's code is the same on every system; only what is here
 |---|---|---|---|
 | macOS (Apple silicon) | [macos/](macos/) | a Mac | `RePixel.app` and `RePixel-<version>-<arch>.dmg` |
 | Windows (x64, ARM64) | [windows/](windows/) | Windows, or GitHub's Windows runners ([packages.yml](../.github/workflows/packages.yml)) | `RePixel-<version>-windows-<arch>.msi` and `…-portable.zip` |
-| Linux (x86_64, aarch64) | [linux/](linux/) | Linux, or GitHub's Ubuntu 22.04 runners ([packages.yml](../.github/workflows/packages.yml)) | `RePixel-<version>-linux-<arch>.tar.gz`, `.deb` and `.rpm` |
+| Linux (x86_64, aarch64) | [linux/](linux/) | Linux, or GitHub's Ubuntu 22.04 runners ([packages.yml](../.github/workflows/packages.yml)) | `RePixel-<version>-linux-<arch>.tar.gz`, `.deb`, `.rpm` and `.AppImage` |
 
 ## macOS
 
@@ -38,16 +38,31 @@ which have no graphics card.
 
 ## Linux
 
-- `packaging/linux/package.sh` builds `repixel` and `repixel-cli` for this machine's processor and makes three
-  packages with the same files: a `.tar.gz` to unpack anywhere (`bin/repixel`), and a `.deb` and an `.rpm` made with
-  nfpm from [nfpm.yaml](linux/nfpm.yaml). Each holds the programs, a menu entry, the icons (`cargo xtask hicolor`
+- `packaging/linux/package.sh` builds `repixel` and `repixel-cli` for this machine's processor and makes four
+  packages with the same files: a `.tar.gz` to unpack anywhere (`bin/repixel`), a `.deb` and an `.rpm` made with
+  nfpm from [nfpm.yaml](linux/nfpm.yaml), and an `.AppImage`, one file that runs without
+  installing. Each holds the programs, a menu entry, the icons (`cargo xtask hicolor`
   makes them from the app icon), a description for software centres, and the licences.
 - **Which Linux:** built on Ubuntu 22.04, so it runs with glibc 2.35 and newer. The script stops if the programs need
   a newer glibc than the packages ask for, or link a library the packages do not depend on: the window system and
   the graphics driver are loaded while RePixel runs.
+- **The AppImage** adds only a start script, [AppRun](linux/appimage/AppRun), and its starter's licence texts to those files. It
+  takes no libraries along: as with the other packages, the C library, the window system and the graphics driver come from the
+  system.
+  - **The command line:** `./RePixel-<version>-linux-<arch>.AppImage --cli <arguments>` runs `repixel-cli`. So does a link to the
+    file named `repixel-cli`, so scripts work as with the other packages. Anything else opens the window with those files.
+  - **FUSE:** the system must have it (`fusermount3` or `fusermount`), as most desktops do; `libfuse2` is not needed. Without it,
+    `--appimage-extract-and-run` as the first argument unpacks the file to a temporary folder, runs it and cleans up.
+  - **Nothing is installed**, so there is no menu entry until a tool such as AppImageLauncher or Gear Lever adds it. Each new
+    version is downloaded by hand.
+  - **The starter:** the program at the front of the file is the AppImage project's type2-runtime. It contains libfuse (LGPL-2.1),
+    so its licence texts are inside the AppImage and its source is a download beside it
+    ([decision 0010](../docs/decisions/0010-appimage-starter.md)). The build on x86_64 writes that download,
+    `RePixel-<version>-appimage-starter-source.tar`, for both processors.
 - `packaging/linux/test-install.sh` installs the `.deb` with apt and the `.rpm` on Fedora (in a container), runs the
-  installed `repixel-cli`, checks the menu entry, icon and description are in place, and removes them; it also
-  unpacks the `.tar.gz` and runs it. CI runs it on every package it builds.
+  installed `repixel-cli`, checks the menu entry, icon and description are in place, and removes them. It also
+  unpacks the `.tar.gz` and runs it, and runs the AppImage's `repixel-cli` with FUSE, without FUSE, and on Fedora. It does not open
+  the window. CI runs it on every package it builds.
 - The app's id on Linux is `io.github.juansebsol.repixel`, the Mac app's bundle id. The window tells the desktop it is
   `repixel` (its settings' name), which the menu entry names as `StartupWMClass`.
 - Tested: the window on KDE on Wayland; Photo, Fine detail, Remove dust and scratches and Colorize on an NVIDIA card with
@@ -74,6 +89,9 @@ which have no graphics card.
    ```bash
    gh release upload v<version> dist/release/RePixel-<version>-arm64.dmg && gh release edit v<version> --notes-file <notes> --draft=false
    ```
+
+Keep `RePixel-<version>-appimage-starter-source.tar` on the release for as long as the AppImage is there: the starter's licence asks
+for it.
 
 `SHA256SUMS.txt` covers the files GitHub built; the disk image is not in it. The run never changes a release that is
 already published. A draft that is still unpublished is updated when the run is repeated, and the disk image added to it

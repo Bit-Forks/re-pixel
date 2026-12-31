@@ -1,0 +1,13 @@
+#!/bin/sh
+# What the AppImage runs (package.sh puts it there). It opens the window with the files it is given. With --cli first, or
+# started through a link named repixel-cli (the starter passes that name in ARGV0), it runs the repixel-cli inside.
+set -eu
+here="$(dirname "$(readlink -f "$0")")"
+if [ "${1:-}" = --cli ]; then
+  shift
+  exec "$here/usr/bin/repixel-cli" "$@"
+fi
+case "${ARGV0:-}" in
+  repixel-cli | */repixel-cli) exec "$here/usr/bin/repixel-cli" "$@" ;;
+esac
+exec "$here/usr/bin/repixel" "$@"

@@ -21,7 +21,7 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 | [7](#7-keep-the-original-files-date) | Keep the original file's date | Export | 2026-12-14, [GitHub #19](https://github.com/juansebsol/re-pixel/issues/19) | Shipped in 0.6.0 |
 | [8](#8-cuda-on-nvidia-graphics-cards) | CUDA on NVIDIA graphics cards | Graphics cards | 2026-12-13, [GitHub #16](https://github.com/juansebsol/re-pixel/issues/16) | New |
 | [9](#9-save-settings-as-named-presets) | Save settings as named presets | Settings | 2026-12-20 | Shipped in 0.7.0 |
-| [10](#10-an-appimage-for-linux) | An AppImage for Linux | Linux | 2026-12-18, [GitHub #29](https://github.com/juansebsol/re-pixel/issues/29) | New |
+| [10](#10-an-appimage-for-linux) | An AppImage for Linux | Linux | 2026-12-18, [GitHub #29](https://github.com/juansebsol/re-pixel/issues/29) | In progress |
 | [11](#11-the-interface-in-other-languages) | The interface in other languages | Interface | 2026-12-27, [GitHub #57](https://github.com/juansebsol/re-pixel/issues/57) | Shipped in 0.7.0 |
 | [12](#12-open-heic-photos) | Open HEIC photos | Import | 2026-12-27, [GitHub #62](https://github.com/juansebsol/re-pixel/issues/62) | Shipped in 0.7.0 |
 
@@ -72,8 +72,8 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 
 - **Asked:** 2026-12-11, by more than one person; where it was asked was not recorded.
 - **What they want:** RePixel as a Flatpak, installable from Flathub on any Linux.
-- **Today:** 0.3.0 has a `.deb`, an `.rpm` and a `.tar.gz`. A Flatpak is planned instead of an AppImage
-  ([Windows and Linux plan](design/windows-linux.md)).
+- **Today:** there are a `.deb`, an `.rpm` and a `.tar.gz`, and an AppImage is being added (request 10). A Flatpak is planned
+  beside them ([Windows and Linux plan](design/windows-linux.md)): it is installed and updated through Flathub.
 - **What it would take:**
   - granting the shared AI folder (`~/.config/ArtCraft`) and the graphics card through the sandbox;
   - making the window's Linux app id (now `repixel`) match the package's (`io.github.juansebsol.repixel`);
@@ -183,29 +183,14 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 - **Asked:** 2026-12-18 in [GitHub issue #29](https://github.com/juansebsol/re-pixel/issues/29), in one line with no
   more detail.
 - **What they want:** RePixel as an AppImage: one file that runs on most Linux systems without installing anything.
-- **Today:** since 0.3.0 there are a `.deb`, an `.rpm` and a `.tar.gz`. The `.tar.gz` is the closest: it runs anywhere
-  once unpacked, but it is a folder rather than one file, and it adds no menu entry. A Flatpak is planned (request 4).
-  One part of the [Windows and Linux plan](design/windows-linux.md) says the Flatpak replaces an AppImage, and another
-  lists both for later. The two formats can both be offered: a Flatpak is installed and updated through Flathub, and an
-  AppImage is downloaded and run.
-- **What it would take:**
-  - an AppImage built from what `package.sh` already makes: the two programs, the menu entry, the icons and the
-    software-centre description. It would be `RePixel-<version>-linux-<arch>.AppImage` for x86_64 and aarch64, built on
-    Ubuntu 22.04 like the other packages;
-  - nothing else bundled: the programs need only glibc 2.35 and libgcc_s, which `package.sh` already checks. The
-    graphics drivers and the Vulkan loader come from the system, as they do for the other packages;
-  - deciding whether `repixel-cli` can be run from the AppImage too, or only the desktop app;
-  - the runtime that starts an AppImage is shipped inside every file, so its licence, and the licence of the FUSE
-    library it includes, must be on standards/licences.md first. The current runtime should be used, since it does not
-    need the `libfuse2` that new Ubuntu versions leave out;
-  - no sandbox, so the shared models folder (`~/.config/ArtCraft`) and the graphics card work as they do in the other
-    packages;
-  - building it in CI with the other Linux packages and checking that it starts and its `repixel-cli` runs, on Ubuntu
-    and on Fedora, then adding it to the draft release;
-  - updates by hand at first: people download each new version. An AppImage can carry update information later.
-- **Code:** `packaging/linux/package.sh` and `packaging/linux/test-install.sh`, the `linux` job in
-  `.github/workflows/packages.yml`, and `packaging/README.md`.
-- **Status:** New.
+- **Built:** `RePixel-<version>-linux-<arch>.AppImage` for x86_64 and aarch64, with the same files as the other packages
+  ([what changed](progress/2026-12-30-appimage.md)). `--cli` runs `repixel-cli` from it. The program that starts it contains one
+  LGPL library, which has a [decision of its own](decisions/0010-appimage-starter.md).
+- **Not included:** a menu entry (a tool such as AppImageLauncher can add it) and updates: each version is downloaded by hand.
+  An AppImage can carry update information later.
+- **Still needed:** a try of the window on a Linux desktop. GitHub's machines build it and run its `repixel-cli`.
+- **Code:** `packaging/linux/package.sh`, `packaging/linux/appimage/` and `packaging/linux/test-install.sh`.
+- **Status:** In progress.
 
 ## 11. The interface in other languages
 

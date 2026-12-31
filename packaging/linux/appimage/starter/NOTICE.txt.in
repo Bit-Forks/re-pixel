@@ -1,0 +1,52 @@
+The program that starts the RePixel AppImage
+============================================
+
+An AppImage begins with a small program that opens the rest of the file and starts the app. The one in RePixel's
+AppImage is type2-runtime, release 20251108, by the AppImage project (https://github.com/AppImage/type2-runtime).
+RePixel uses it unmodified. It is a separate program: no RePixel code is linked with it, and RePixel itself is
+MIT OR Apache-2.0.
+
+It uses the library libfuse. libfuse and its use are covered by the GNU Lesser General Public License, version 2.1
+(LGPL-2.1.txt). You may change libfuse and use your own copy in this program.
+
+What the program contains, with the licence texts in this folder:
+
+  type2-runtime 20251108             MIT                                         type2-runtime.txt
+  libfuse 3.15.0 (its library),      LGPL-2.1                                    libfuse.txt, LGPL-2.1.txt
+    changed by the AppImage project
+  squashfuse 0.5.2                   BSD-2-Clause                                squashfuse.txt
+  zstd 1.5.6                         BSD-3-Clause (chosen; or GPL-2.0)           zstd.txt
+  zlib 1.3.1                         Zlib                                        zlib.txt
+  mimalloc 2.1.7                     MIT                                         mimalloc.txt
+  musl 1.2.5                         MIT                                         musl.txt
+  libgcc, small parts, from          GPL-3.0-or-later WITH GCC-exception-3.1     GPL-3.0.txt,
+    GCC 14.2.0                                                                   GCC-exception-3.1.txt
+
+The source
+----------
+
+The source of this program, libfuse and the change to it included, is offered at the same place as the AppImage:
+
+  RePixel-@VERSION@-appimage-starter-source.tar
+  https://github.com/juansebsol/re-pixel/releases/tag/v@VERSION@
+
+It holds this notice, the licence texts and:
+
+  type2-runtime-20251108.tar.gz      the program (commit dd6cebedcbddde9c82f89b011e8e1d40b6e43868), its build
+                                     scripts, and its change to libfuse (patches/libfuse/mount.c.diff)
+  fuse-3.15.0.tar.xz                 libfuse as published
+  squashfuse-0.5.2.tar.gz, zstd-1.5.6.tar.gz, zlib-1.3.1.tar.gz, mimalloc-2.1.7.tar.gz, musl-1.2.5.tar.gz
+
+The AppImage project builds the program on Alpine Linux 3.21, and takes zstd, zlib, mimalloc and musl from Alpine's
+packages. The versions above are the ones Alpine 3.21 had when the release was built (2025-12-08). Alpine's own small
+changes to musl and mimalloc are at https://github.com/alpinelinux/aports (branch 3.21-stable).
+
+To use your own libfuse
+-----------------------
+
+1. Unpack type2-runtime-20251108.tar.gz. BUILD.md in it describes the build; scripts/common/install-dependencies.sh is
+   where libfuse is fetched, changed and compiled, so put your libfuse there. The build makes runtime-x86_64 or
+   runtime-aarch64.
+2. Unpack the AppImage: ./RePixel-@VERSION@-linux-<arch>.AppImage --appimage-extract
+3. Pack it again with your program, using appimagetool (https://github.com/AppImage/appimagetool):
+   appimagetool --runtime-file runtime-<arch> squashfs-root RePixel.AppImage
