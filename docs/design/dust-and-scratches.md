@@ -36,12 +36,14 @@ latent channels.
 - **Same result.** The noise a tile starts from is always the same, so there is no seed.
 
 `crates/upscale-diffusion/src/klein/` holds the network, on Burn on every system. Its 4-bit weights go to the graphics
-card as they are in the file and are multiplied there without unpacking, except on Linux ([below](#faster-on-linux)). Off the Mac the
+card as they are in the file and are multiplied there without unpacking, except on Windows and Linux
+([below](#faster-on-windows-and-linux)). Off the Mac the
 blocks take turns on the card with the VAE, which works in strips, as Fine detail's do ([Fine detail on Burn](fine-detail-on-burn.md)).
 
-### Faster on Linux
+### Faster on Windows and Linux
 
-Since 2026-12-30 this model uses other kernels on Linux than before. [Colorize](colorize.md) uses the same model and gains the same.
+This model uses other kernels than before on Linux since 2026-12-30 and on Windows since 2026-12-31. [Colorize](colorize.md) uses the
+same model and gains the same.
 
 **Why it was slow.** Through WGSL, Burn's fast matrix kernels read four numbers at a time, but 4-bit weights are packed eight to a
 word. Those kernels fail, and Burn falls back to one that is many times slower. The same product on a Tesla T4, 512 tokens
@@ -67,8 +69,10 @@ through a layer of 3072 × 9216:
 f16 holds numbers up to 65,504. The largest one that went into or came out of these products was 3,607, over both edits.
 
 On the T4 a tile takes 43 s, where it took 491 s ([measurements](../hardware-support.md#faster-remove-dust-and-scratches-and-colorize-on-linux-2026-12-30)).
+On an RTX 3070 on Windows it takes 18 s, where it took 134 s
+([measurements](../hardware-support.md#faster-remove-dust-and-scratches-and-colorize-on-windows-2026-12-31)).
 
-`kernels` in `klein/mod.rs` is the one place that decides, apart from Fine detail's: Linux only.
+`kernels` in `klein/mod.rs` is the one place that decides, apart from Fine detail's: Windows and Linux.
 
 ## Finding the damage
 
@@ -120,7 +124,7 @@ The two ways give the same picture but for rounding: 1,134 pixels of a 4-tile pi
 As Fine detail: Apple silicon with 16 GB of memory, or a Windows or Linux PC with 16 GB and a graphics card with 4 GB of its
 own. The figures above were measured on a Mac. On Linux it has run on one card, an NVIDIA Tesla T4
 ([measurements](../hardware-support.md#faster-remove-dust-and-scratches-and-colorize-on-linux-2026-12-30)). On Windows it has run on one PC, with an NVIDIA RTX 3070
-(8 GB); its speed and memory there were not measured.
+(8 GB, [measurements](../hardware-support.md#faster-remove-dust-and-scratches-and-colorize-on-windows-2026-12-31)).
 
 ## Limits
 

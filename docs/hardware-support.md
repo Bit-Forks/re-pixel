@@ -12,10 +12,10 @@ detail ran through Burn on Vulkan. General and Art ran on the processor through 
 In the window, Photo, General with Faces and Fine detail have run
 ([2026-12-09](progress/2026-12-09-windows-card-memory-and-window.md),
 [2026-12-09](progress/2026-12-09-windows-every-model.md), [2026-12-09](progress/2026-12-09-fine-detail-on-pcs.md)).
-Removing dust and scratches has run on the same PC (reported 2026-12-22); its speed and memory there were not measured.
-Colorize uses the same model with the same work as one of its tiles. There it took 180–219 s for a 1067 × 1600 picture,
-loading included, with at most 3.7 GB of the card's memory for RePixel and 5.0 GB in use on the whole card (2026-12-25).
-A large scan has many tiles, so removing its dust can take hours on such a card; that is worked out, not measured.
+Removing dust and scratches and Colorize use one model with the same work for a tile as for a picture in color. On the same PC that
+takes 18–20 s since 2026-12-31, where it took 134 s before
+([below](#faster-remove-dust-and-scratches-and-colorize-on-windows-2026-12-31)). A scan of 24 megapixels has 77 tiles, so
+removing its dust takes about 23 minutes on such a card, where it took almost 3 hours; that is worked out, not measured.
 Fine detail is offered on Windows PCs with a graphics card with at least 4 GB of its own memory and at least 16 GB of
 memory, or 8 GB for its [light version](#fine-details-light-version-2026-12-26) ([below](#fine-detail-on-a-pc-2026-12-09-rtx-3070-8-gb), [4 GB](#fine-detail-on-a-4-gb-card-2026-12-11)). On
 Linux (released since 0.3.0) the window has run from source on one desktop, KDE on Wayland
@@ -192,6 +192,33 @@ pictures a run, old and new kernels taking turns. GB here are 2³⁰ bytes.
 
 **Not tested with these kernels on Windows:** the light version, AMD and Intel cards, a card with 4 GB.
 
+## Faster Remove dust and scratches and Colorize on Windows (2026-12-31)
+
+Both use one model, which has its [faster kernels](design/dust-and-scratches.md#faster-on-windows-and-linux) on Windows too. Measured on
+the same PC, Windows 10, driver 566.03, with `repixel-cli`: two pictures a run with the old kernels, three with the new ones, taking
+turns. Colorize had the sample (1067 × 1600), dust removal one tile of it (768 × 768) with specks and scratches drawn on it. GB here
+are 2³⁰ bytes.
+
+| | Before | Now |
+|---|---|---|
+| Colorize, a picture | 134 s | 19–20 s |
+| Colorize, the first one, loading included | 166 s | 73 s |
+| Remove dust and scratches, a tile | 134 s | 18 s |
+| Remove dust and scratches, the first one, loading included | 163 s | 53 s |
+| The whole card (`nvidia-smi`), peak | 4.0 of 8 GB | 3.0 of 8 GB |
+
+- **The pictures are the same by eye.** In color, before and after are 56.1 dB apart, with no value more than 3 of 255 levels away. With
+  the dust removed they are 58.6 dB apart; 98% of the pixels are equal, and 31 pixels in the redrawn places differ by more than 20
+  levels. Each way made exactly the same picture in all its turns.
+- **Both ways remove the same specks and scratches,** and leave the same few.
+- **Windows and the other programs held 0.6 to 0.8 GB of the card,** so RePixel took 2.4 GB at most.
+- **The 73 s are from the first run with the new kernels on this PC,** the 53 s from the second. The first probably includes compiling
+  the shaders, which NVIDIA's driver then keeps on disk.
+- **The graphics driver reported nothing** during the test.
+- **The PC stays usable:** in RePixel's window, everything stayed smooth while the model ran and a video played.
+
+**Not tested with these kernels on Windows:** AMD and Intel cards, a card with 4 GB, a large scan.
+
 ## Fine detail on Linux
 
 Fine detail, Remove dust and scratches and Colorize are offered on Linux since 2026-12-28, on the same route as on Windows
@@ -250,7 +277,7 @@ have, so theirs should take less.
 ### Faster Remove dust and scratches and Colorize on Linux (2026-12-30)
 
 Both use one model and take the same time for a tile. It got other kernels on Linux too
-([how they work](design/dust-and-scratches.md#faster-on-linux)). A Tesla T4 rented the same way, 768 × 768 pixels, nothing else on the
+([how they work](design/dust-and-scratches.md#faster-on-windows-and-linux)). A Tesla T4 rented the same way, 768 × 768 pixels, nothing else on the
 card. The 491 s are from Colorize; the first dust tile took 570 s:
 
 | | Before | Now |
@@ -273,7 +300,8 @@ Whole pictures with `repixel-cli`, loading included, against [2026-12-29](#nvidi
 - **With 0.7 GB free,** the model stopped after 14 s with the message that the card may be out of memory.
 - The pictures are the same by eye as before, and the one of two tiles shows no seam.
 
-**Not tested with these kernels:** AMD and Intel cards, home cards, a real card with 4 GB. Windows keeps the earlier kernels.
+**Not tested with these kernels on Linux:** AMD and Intel cards, home cards, a real card with 4 GB. Windows has them since 2026-12-31
+([above](#faster-remove-dust-and-scratches-and-colorize-on-windows-2026-12-31)).
 
 ### NVIDIA Tesla T4 (2026-12-29)
 
