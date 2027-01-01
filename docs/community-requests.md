@@ -188,7 +188,7 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
   ([what changed](progress/2026-12-30-appimage.md)). `--cli` runs `repixel-cli` from it. The program that starts it contains one
   LGPL library, which has a [decision of its own](decisions/0010-appimage-starter.md).
 - **Updates:** asked for on 2027-01-01 in [GitHub #80](https://github.com/juansebsol/re-pixel/issues/80), by the same person. Tools
-  such as AppImageUpdate and AppManager can find a new version and download only what changed
+  such as AppImageUpdate and AppManager can find a new version and update to it
   ([what changed](progress/2027-01-01-appimage-updates.md)). RePixel itself does not look for updates.
 - **Not included:** a menu entry (a tool such as AppImageLauncher can add it).
 - **Still needed:** a try of the window on a Linux desktop, and of a real update with one of these tools. GitHub's machines build it

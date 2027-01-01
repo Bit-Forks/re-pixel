@@ -1,7 +1,7 @@
 # 2027-01-01 — Update tools can update the AppImage
 
 [GitHub #80](https://github.com/juansebsol/re-pixel/issues/80): tools such as AppImageUpdate and AppManager can find a newer RePixel
-AppImage and download only the parts that changed. The address sits inside the file, so it has to be there from the first release with
+AppImage and update to it. The address sits inside the file, so it has to be there from the first release with
 an AppImage. RePixel itself does not look for updates, and the app and its dependencies are unchanged.
 
 ## The change
@@ -33,9 +33,15 @@ On the Mac, which cannot run Linux programs:
   section (82 of 1024 bytes), only the AppImage's menu entry gets the new lines, and the build stops when no `.zsync` is made;
 - the new checks in `test-install.sh`, on those files: they pass for both processors, and stop for the other processor's information,
   a changed AppImage, a missing `.zsync` and a renamed file;
-- the two pinned appimagetool files have zsyncmake inside.
+- the two pinned appimagetool files have zsyncmake inside;
+- a rehearsal of an update with zsync-rs 0.3.0, the program AppManager uses, between two x86_64 AppImages that GitHub built on
+  2026-12-31, over a local server that redirects as GitHub does. The result was the newer AppImage, byte for byte. Its `.zsync` was made
+  with zsync-rs, not with our build.
+
+**An update saves little.** In the rehearsal 59.6 of 64.5 MB were still downloaded: nearly all of the file is the two programs, packed,
+and they change with every build. What people gain is that the tool finds and installs the new version for them.
 
 Not checked yet:
 - a real AppImage and its `.zsync`: the Installers workflow builds and checks them on GitHub's machines;
-- a real update from one version to the next. The Mac has no Linux container to try it in;
+- an update with the files our own build makes, and with AppImageUpdate or AppManager on a Linux desktop;
 - `shellcheck`, which is not installed here.
