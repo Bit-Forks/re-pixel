@@ -6,15 +6,17 @@
 //!   given, so the caller takes from its answer only what was asked for: the damaged places (repixel-enhancement's
 //!   `dust`) or the colours (its `colorize`).
 //! - Two steps from the same noise every time, so a tile always gives the same result.
-//! - The transformer runs on Burn on every computer, from the 4-bit file as it is published (2.5 GB), which the
-//!   graphics card multiplies as it is, or on Windows and Linux unpacked a block at a time ([`kernels`]). Off the Mac it
-//!   takes turns with the VAE ([`Turns`]), as Fine detail's does. The VAE is Fine detail's code with this model's weights.
+//! - The transformer runs from the 4-bit file as it is published (2.5 GB). On a Mac it runs on Candle with RePixel's own
+//!   shaders ([`MacShaders`], [`metal::Klein`]), and on Burn where they do not run. Elsewhere it runs on Burn, unpacked a
+//!   block at a time ([`kernels`]), and takes turns with the VAE ([`Turns`]), as Fine detail's does. The VAE is Fine
+//!   detail's code with this model's weights: on a Mac with matrix units in its graphics cores the one in shaders, else
+//!   Burn's.
 //! - The model takes its instruction as the output of an 8 GB text model. RePixel only ever gives it one of two, so that
 //!   output, worked out once for each, ships with it ([`Instruction`]) and the text model does not.
 //! - The network is RePixel's own, written from the published architecture. The design and measurements are in
 //!   docs/design/dust-and-scratches.md and docs/design/colorize.md.
 
-mod network;
+pub(crate) mod network;
 mod sampler;
 
 use crate::card_memory;
@@ -23,13 +25,13 @@ use crate::gguf::Gguf;
 use crate::runner::{Lease, PcKernels, card_failed, file_name, graphics_card_answers, guarded, measure_memory, no_card, on_card, tile_in, tile_out};
 use crate::vae::{Layers, Vae};
 use crate::weights::{Weights, WeightsError};
-use crate::{ENGINE, Turns};
+use crate::{ENGINE, Fault, LoadError, MacShaders, Turns, metal};
 use burn::prelude::Device;
 use burn::tensor::{FloatDType, f16};
 use craft_ai_core::{AiError, CapabilityId, CapabilitySpec, InputRole, ModelId, ModelInfo, Output, Request};
 use craft_ai_engine::{LoadedModel, ModelRunner, RunContext};
 use craft_ai_features::GpuVendor;
-use network::{At, Job, Network};
+use network::{At, Job, Network, Shape};
 use sampler::Scale;
 use std::path::Path;
 use std::sync::Arc;
@@ -162,12 +164,19 @@ impl KleinRunner {
     /// Loads the VAE file at `vae` with the transformer ([`KLEIN_FILE`]) beside it. `turns`: whether the transformer
     /// takes turns with the VAE on the card.
     pub fn load_taking_turns(&self, vae: &Path, turns: Turns) -> Result<LoadedKlein, AiError> {
-        self.load_with_kernels(vae, turns, kernels())
+        let shaders = if turns == Turns::Off { shaders() } else { MacShaders::Candle };
+        LoadedKlein::load(vae, &self.instructions, self.tile, turns, kernels(), shaders)
+    }
+
+    /// As [`KleinRunner::load_taking_turns`] with the two staying on the card, with no more of RePixel's own shaders for a Mac
+    /// than `shaders`.
+    pub fn load_with_shaders(&self, vae: &Path, shaders: MacShaders) -> Result<LoadedKlein, AiError> {
+        LoadedKlein::load(vae, &self.instructions, self.tile, Turns::Off, kernels(), shaders)
     }
 
     /// As [`KleinRunner::load_taking_turns`], with the card's work done by `kernels`.
     pub fn load_with_kernels(&self, vae: &Path, turns: Turns, kernels: PcKernels) -> Result<LoadedKlein, AiError> {
-        LoadedKlein::load(vae, &self.instructions, self.tile, turns, kernels)
+        LoadedKlein::load(vae, &self.instructions, self.tile, turns, kernels, MacShaders::Candle)
     }
 }
 
@@ -205,6 +214,17 @@ fn kernels() -> PcKernels {
     }
 }
 
+/// RePixel's own shaders for a Mac: all that it runs. `REPIXEL_DUST_KERNELS` set to `joined` stops before the matrix units,
+/// and to `burn` or `fast` leaves them all out.
+fn shaders() -> MacShaders {
+    match std::env::var("REPIXEL_DUST_KERNELS").as_deref() {
+        Ok("burn" | "fast") => MacShaders::Candle,
+        Ok("joined") => MacShaders::Joined,
+        _ if cfg!(target_os = "macos") => MacShaders::MatrixUnits,
+        _ => MacShaders::Candle,
+    }
+}
+
 /// What the model will hold of the graphics card while it works on a tile: the VAE in two precisions and its working
 /// memory, and the transformer with it unless the two take turns.
 fn memory_for(vae: &Path, tile: u32, turns: Turns) -> Option<u64> {
@@ -222,10 +242,68 @@ fn not_this_model(e: &WeightsError) -> AiError {
     AiError::unsupported(format!("This is not FLUX.2 [klein] 4B in 4 bits: {e}."))
 }
 
+/// The network on its engine.
+enum Transformer {
+    Burn(Box<Network>),
+    /// With RePixel's shaders, on a Mac.
+    Shaders(Box<metal::Klein>),
+}
+
+impl Transformer {
+    fn shaders(&self) -> MacShaders {
+        match self {
+            Transformer::Burn(_) => MacShaders::Candle,
+            Transformer::Shaders(network) => network.shaders(),
+        }
+    }
+}
+
+/// The VAE on its engine.
+enum Pictures {
+    Burn(Box<Vae>),
+    /// On the matrix units of an M5's graphics cores, with the network.
+    Units(Box<metal::Vae>),
+}
+
+/// The network and the VAE.
+struct Parts {
+    network: Transformer,
+    vae: Pictures,
+}
+
+impl Parts {
+    fn shape(&self) -> Shape {
+        match &self.network {
+            Transformer::Burn(network) => network.shape(),
+            Transformer::Shaders(network) => network.shape(),
+        }
+    }
+
+    fn encode(&self, planes: Vec<f32>, side: usize, stop: &dyn Fn() -> bool) -> Result<Vec<f32>, Fault> {
+        match &self.vae {
+            Pictures::Burn(vae) => vae.encode(planes, side, stop),
+            Pictures::Units(vae) => vae.encode(&planes, side, stop),
+        }
+    }
+
+    fn velocity(&self, noisy: &[f32], source: &[f32], at: At, stop: &dyn Fn() -> bool, progress: &dyn Fn(usize)) -> Result<Vec<f32>, Fault> {
+        match &self.network {
+            Transformer::Burn(network) => network.velocity(noisy, source, at, stop, progress),
+            Transformer::Shaders(network) => network.velocity(noisy, source, at, stop, progress),
+        }
+    }
+
+    fn decode(&self, latent: Vec<f32>, side: usize, stop: &dyn Fn() -> bool) -> Result<Vec<f32>, Fault> {
+        match &self.vae {
+            Pictures::Burn(vae) => vae.decode(latent, side, stop),
+            Pictures::Units(vae) => vae.decode(&latent, side, stop),
+        }
+    }
+}
+
 /// The model in memory.
 pub struct LoadedKlein {
-    network: Network,
-    vae: Vae,
+    parts: Parts,
     scale: Scale,
     /// How noisy the picture is before each step, and after the last.
     noise: [f32; sampler::STEPS + 1],
@@ -239,7 +317,7 @@ pub struct LoadedKlein {
 }
 
 impl LoadedKlein {
-    fn load(vae_path: &Path, instructions: &Instructions, tile: u32, turns: Turns, kernels: PcKernels) -> Result<LoadedKlein, AiError> {
+    fn load(vae_path: &Path, instructions: &Instructions, tile: u32, turns: Turns, kernels: PcKernels, shaders: MacShaders) -> Result<LoadedKlein, AiError> {
         let side = tile as usize;
         if side == 0 || !side.is_multiple_of(TOKEN_PIXELS) {
             return Err(AiError::invalid(format!("A tile's side must be a multiple of {TOKEN_PIXELS} pixels.")));
@@ -264,23 +342,47 @@ impl LoadedKlein {
         if kernels == PcKernels::Fast {
             measure_memory(&device, MEASURED_SUMS);
         }
-        let (network, vae) = stream.executes(|| {
+        let parts = stream.executes(|| {
             guarded(|| {
                 let texts = [&instructions.remove_dust.tokens, &instructions.colorize.tokens].map(Vec::as_slice);
                 let job = Job { texts, grid, noise: &noise[..sampler::STEPS] };
-                let network = Network::load(&mut file, &job, &device, turns, kernels)?;
+                // Off a Mac, and where nothing is wanted of RePixel's shaders, there is no such device.
+                let metal = if shaders == MacShaders::Candle { None } else { candle_core::Device::new_metal(0).ok() };
+                let network = match &metal {
+                    Some(metal) => metal::Klein::load(&mut file, &job, metal, shaders)?.map(|n| Transformer::Shaders(Box::new(n))),
+                    None => None,
+                };
+                let network = match network {
+                    Some(network) => network,
+                    None => Transformer::Burn(Box::new(Network::load(&mut file, &job, &device, turns, kernels)?)),
+                };
+                if let Some(metal) = metal.filter(|_| network.shaders() == MacShaders::MatrixUnits)
+                    && let Some(vae) = metal::Vae::load(&mut vae_file, &metal, LATENT, side)?
+                {
+                    return Ok(Parts { network, vae: Pictures::Units(Box::new(vae)) });
+                }
                 let layers = if turns == Turns::On { Layers::InStrips } else { Layers::Whole };
                 let vae = Vae::load(&mut vae_file, &device, LATENT, device.supports_dtype(FloatDType::F16), layers, kernels)?;
-                Ok((network, vae))
+                Ok(Parts { network, vae: Pictures::Burn(Box::new(vae)) })
             })
             .ok_or_else(|| card_failed(&device, "loading the model"))?
-            .map_err(|e: WeightsError| not_this_model(&e))
+            .map_err(|e: LoadError| match e {
+                LoadError::Weights(e) => not_this_model(&e),
+                e => e.into(),
+            })
         })?;
-        if network.shape().patch != scale.mean.len() {
+        if parts.shape().patch != scale.mean.len() {
             return Err(not_this_model(&WeightsError::Config("the transformer and the VAE do not fit each other".to_owned())));
         }
         let held = memory_for(vae_path, tile, turns).unwrap_or(0);
-        Ok(LoadedKlein { network, vae, scale, noise, tile, device, held, stream })
+        Ok(LoadedKlein { parts, scale, noise, tile, device, held, stream })
+    }
+
+    /// RePixel's own shaders in use: [`MacShaders::MatrixUnits`] where both the network and the VAE run on them, and
+    /// [`MacShaders::Candle`] where there are none and Burn does all the work.
+    pub fn shaders(&self) -> MacShaders {
+        let network = self.parts.network.shaders();
+        if matches!(self.parts.vae, Pictures::Units(_)) { network } else { network.min(MacShaders::Joined) }
     }
 
     /// The tile's side in pixels.
@@ -306,25 +408,25 @@ impl LoadedKlein {
         let planes: Vec<f32> = (0..3).flat_map(|c| rgb.iter().skip(c).step_by(3).map(|v| f32::from(*v) / 255.0)).collect();
         progress(1);
         let device = &self.device;
-        let source = on_card(device, "encoding the tile", || self.vae.encode(planes, side, stop))?;
+        let source = on_card(device, "encoding the tile", || self.parts.encode(planes, side, stop))?;
         let source = sampler::tokens(&source, &self.scale, grid);
         // The noise is drawn as a picture of `patch` channels, and the tokens take it across them.
         let (patch, squares) = (self.scale.mean.len(), grid * grid);
         let drawn = sampler::noise(patch * squares);
         let mut picture: Vec<f32> = (0..squares).flat_map(|t| drawn.iter().skip(t).step_by(squares)).copied().collect();
-        let blocks = self.network.shape().blocks();
+        let blocks = self.parts.shape().blocks();
         let text = match edit {
             Edit::RemoveDust => 0,
             Edit::Colorize => 1,
         };
         for step in 0..sampler::STEPS {
             let done = |block: usize| progress(5 + (85 * (step * blocks + block) / (sampler::STEPS * blocks).max(1)) as u8);
-            let velocity = on_card(device, "running the model", || self.network.velocity(&picture, &source, At { text, step }, stop, &done))?;
+            let velocity = on_card(device, "running the model", || self.parts.velocity(&picture, &source, At { text, step }, stop, &done))?;
             let change = self.noise[step + 1] - self.noise[step];
             picture.iter_mut().zip(velocity).for_each(|(x, v)| *x += change * v);
         }
         let latent = sampler::latent(&picture, &self.scale, grid);
-        let decoded = on_card(device, "decoding the tile", || self.vae.decode(latent, 2 * grid, stop))?;
+        let decoded = on_card(device, "decoding the tile", || self.parts.decode(latent, 2 * grid, stop))?;
         let mut out = vec![0u8; area * 3];
         for (c, plane) in decoded.chunks_exact(area).enumerate().take(3) {
             for (pixel, v) in out.as_chunks_mut::<3>().0.iter_mut().zip(plane) {

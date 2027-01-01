@@ -285,11 +285,11 @@ impl TransformerEngine {
     }
 }
 
-/// How much of the transformer on Candle runs through RePixel's own shaders on a Mac; each takes in the one before. The
-/// picture is the same up to rounding.
+/// How much of a model runs through RePixel's own shaders on a Mac; each takes in the one before. The picture is the same up
+/// to rounding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MacShaders {
-    /// None: every step is Candle's.
+    /// None: every step of Fine detail's transformer is Candle's, and of FLUX.2 \[klein\]'s Burn's.
     Candle,
     /// The norms, residuals and rotary positions, each in one pass: on any Apple silicon.
     Joined,
@@ -299,7 +299,7 @@ pub enum MacShaders {
 }
 
 impl MacShaders {
-    /// All that this computer runs. `REPIXEL_FINE_DETAIL_SHADERS` set to `candle` or `joined` stops there, for comparing.
+    /// For Fine detail, all that this computer runs. `REPIXEL_FINE_DETAIL_SHADERS` set to `candle` or `joined` stops there, for comparing.
     pub fn from_env() -> MacShaders {
         match std::env::var("REPIXEL_FINE_DETAIL_SHADERS").as_deref() {
             Ok("candle") => MacShaders::Candle,

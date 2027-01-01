@@ -35,9 +35,9 @@ latent channels.
   and 0.29% of two scans, with no visible difference between them.
 - **Same result.** The noise a tile starts from is always the same, so there is no seed.
 
-`crates/upscale-diffusion/src/klein/` holds the network, on Burn on every system. Its 4-bit weights go to the graphics
-card as they are in the file and are multiplied there without unpacking, except on Windows and Linux
-([below](#faster-on-windows-and-linux)). Off the Mac the
+`crates/upscale-diffusion/src/klein/` holds the network, on Burn. Its 4-bit weights go to the graphics card as they are in the
+file, and are unpacked there on Windows and Linux ([below](#faster-on-windows-and-linux)). On a Mac the same blocks run through
+RePixel's own shaders instead ([below](#faster-on-a-mac)), and on Burn only where those do not run. Off the Mac the
 blocks take turns on the card with the VAE, which works in strips, as Fine detail's do ([Fine detail on Burn](fine-detail-on-burn.md)).
 
 ### Faster on Windows and Linux
@@ -74,6 +74,35 @@ On an RTX 3070 on Windows it takes 18 s, where it took 134 s
 
 `kernels` in `klein/mod.rs` is the one place that decides, apart from Fine detail's: Windows and Linux.
 
+### Faster on a Mac
+
+Since 2027-01-01 the transformer runs on Candle on a Mac, with shaders of RePixel's own (`src/metal/klein.rs`), as
+[Fine detail's](kandinsky-imagesr.md#on-a-mac-repixels-own-shaders) does. [Colorize](colorize.md) uses the same model and gains
+the same.
+
+| Mac | The transformer's small steps | Its products and attention | The VAE |
+|---|---|---|---|
+| M5 or later, macOS 26.2 or later | RePixel's shaders | RePixel's shaders, on the chip's matrix units | RePixel's shaders, on the matrix units |
+| Any other Apple silicon | RePixel's shaders | Candle's | Burn's, as before |
+
+- **The small steps** are the layer norm with its shift and scale, the RMS norm with the rotary positions, the feed-forward's gate,
+  and the residual. Each takes one pass.
+- **On the matrix units a product does more at once.** The feed-forward's first layer applies its gate as it goes, and a block's
+  last layer adds its result to the picture. Nothing in between is written to memory.
+- **The weights stay in 4 bits.** A layer is unpacked to f16 for its one product. The products and the attention run in f16, what
+  blocks pass on stays in f32.
+- **No tuning.** Burn measures its kernels on the first tile. On an M5 there is nothing left to measure, and elsewhere only the VAE's.
+- **The VAE** is the one Fine detail uses on an M5 ([how it works](kandinsky-imagesr.md#the-vae-on-the-matrix-units)), with the two
+  small layers FLUX.2 has around its latent.
+
+What a Mac cannot run is left out as the model is loaded, and so is a model of other widths. `REPIXEL_DUST_KERNELS=burn` goes back
+to Burn for all of it, and `joined` leaves out the matrix units, for comparing. `shaders` in `klein/mod.rs` decides.
+
+What did not help: the faster kernels of Windows and Linux on a Mac, going through a product in small tiles so that neighbours share
+what is in the cache, and keeping the gate's half in the cores' own memory.
+
+The measurements are in the [progress note](../progress/2027-01-01-dust-and-colorize-faster-on-a-mac.md).
+
 ## Finding the damage
 
 The model changes every pixel a little and can shift the tones of a whole area. `crates/enhancement/src/dust.rs`
@@ -105,10 +134,11 @@ of the same form made here.
 
 On crops of public-domain film and glass-plate scans it changed 0.2–0.7% of the pixels.
 
-**Against the reference.** A tile matches Diffusers' pipeline, with the same noise and weights, at 53–54 dB, with everything
-on the card and taking turns. A test holds this where the model's files are in `models/cache/flux.2-klein-4b/`.
+**Against the reference.** A tile matches Diffusers' pipeline, with the same noise and weights, at 53–54 dB on Burn, with
+everything on the card and taking turns, and at 55.7 dB on an M5's matrix units. A test holds this where the model's files are in `models/cache/flux.2-klein-4b/`.
 
-**Speed.** 17–18 s a tile, 38–42 s for the first. A 24-megapixel scan is 77 tiles, about 22 minutes.
+**Speed.** About 6 s a tile since 2027-01-01, about 10 s for the first with loading; 17–19 s and 38–42 s before. A 24-megapixel scan
+is 77 tiles: about 8 minutes, worked out, where it took about 22. At the peak the process has 5.3 GB, 6.6 GB before.
 
 **Graphics memory** for one tile, as Burn reserved it:
 

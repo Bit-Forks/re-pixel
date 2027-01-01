@@ -2,6 +2,8 @@
 
 use crate::MacShaders;
 use crate::config::Config;
+use crate::gguf::Gguf;
+use crate::klein::network::{At, Job, Shape};
 use crate::weights::Weights;
 use crate::{Fault, LoadError};
 use candle_core::{Device, Result, Tensor};
@@ -10,6 +12,7 @@ use std::sync::Arc;
 pub(crate) enum Steps {}
 pub(crate) enum Units {}
 pub(crate) enum Vae {}
+pub(crate) enum Klein {}
 
 pub(crate) fn load(_: &Device, _: &Config, _: MacShaders) -> (Option<Steps>, Option<Arc<Units>>) {
     (None, None)
@@ -44,6 +47,21 @@ impl Vae {
         match *self {}
     }
     pub(crate) fn decode(&self, _: &[f32], _: usize, _: &dyn Fn() -> bool) -> std::result::Result<Vec<f32>, Fault> {
+        match *self {}
+    }
+}
+
+impl Klein {
+    pub(crate) fn load(_: &mut Gguf, _: &Job<'_>, _: &Device, _: MacShaders) -> std::result::Result<Option<Klein>, LoadError> {
+        Ok(None)
+    }
+    pub(crate) fn shape(&self) -> Shape {
+        match *self {}
+    }
+    pub(crate) fn shaders(&self) -> MacShaders {
+        match *self {}
+    }
+    pub(crate) fn velocity(&self, _: &[f32], _: &[f32], _: At, _: &dyn Fn() -> bool, _: &dyn Fn(usize)) -> std::result::Result<Vec<f32>, Fault> {
         match *self {}
     }
 }

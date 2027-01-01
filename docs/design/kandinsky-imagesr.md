@@ -400,7 +400,8 @@ The measurements are in the [progress note](../progress/2026-12-29-fine-detail-f
 
 ### The VAE on the matrix units
 
-Where the transformer runs on the matrix units, the VAE does too (`src/metal/vae.rs`), with the same weights and the same
+Where the transformer runs on the matrix units, the VAE does too (`src/metal/vae.rs`, which the
+[dust model](dust-and-scratches.md#faster-on-a-mac) shares), with the same weights and the same
 layers as Burn's. Burn's VAE is then not loaded. Every other computer keeps it, and so does a Mac whose macOS does not
 compile the shaders, a VAE of other widths, and `REPIXEL_FINE_DETAIL_SHADERS=joined` or `candle`.
 

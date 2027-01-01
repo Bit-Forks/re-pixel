@@ -254,10 +254,15 @@ fn synthetic_light_with_heads(dir: &Path, latent: usize, head: usize) -> PathBuf
 
 /// A VAE of widths 32 and 64 for a latent of `latent` channels.
 fn synthetic_vae(latent: usize) -> Synth {
+    synthetic_vae_of(latent, [32, 64, 64, 64])
+}
+
+/// [`synthetic_vae`] of these widths, the largest picture's first. A Mac's shaders take multiples of 128, and 512 last.
+fn synthetic_vae_of(latent: usize, widths: [usize; 4]) -> Synth {
     let mut v = Synth::new();
-    let widths = [32, 64, 64, 64];
-    v.conv("encoder.conv_in", 3, 32, 3);
-    let mut c = 32;
+    let [first, .., middle] = widths;
+    v.conv("encoder.conv_in", 3, first, 3);
+    let mut c = first;
     for (i, w) in widths.iter().enumerate() {
         for j in 0..2 {
             v.resnet(&format!("encoder.down_blocks.{i}.resnets.{j}"), if j == 0 { c } else { *w }, *w);
@@ -270,9 +275,9 @@ fn synthetic_vae(latent: usize) -> Synth {
     v.middle("encoder.mid_block", c);
     v.norm("encoder.conv_norm_out", c);
     v.conv("encoder.conv_out", c, 2 * latent, 3);
-    v.conv("decoder.conv_in", latent, 64, 3);
-    v.middle("decoder.mid_block", 64);
-    let mut c = 64;
+    v.conv("decoder.conv_in", latent, middle, 3);
+    v.middle("decoder.mid_block", middle);
+    let mut c = middle;
     for (i, w) in widths.iter().rev().enumerate() {
         for j in 0..3 {
             v.resnet(&format!("decoder.up_blocks.{i}.resnets.{j}"), if j == 0 { c } else { *w }, *w);

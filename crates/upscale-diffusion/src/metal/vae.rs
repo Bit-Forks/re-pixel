@@ -332,6 +332,11 @@ impl Builder<'_> {
         Ok(conv)
     }
 
+    /// The convolution `prefix`, where the file has it.
+    fn beside_the_latent(&mut self, prefix: &str, channels: usize) -> Loaded<Option<Conv>> {
+        if self.weights.has(&format!("{prefix}.weight")) { self.same_width(prefix, channels, 1).map(Some) } else { Ok(None) }
+    }
+
     fn norm(&mut self, prefix: &str, channels: usize) -> Loaded<Norm> {
         let mut read = |what: &str| -> Loaded<Tensor> {
             let values = self.weights.floats(&format!("{prefix}.{what}"), &[channels])?;
@@ -388,17 +393,17 @@ impl Builder<'_> {
     }
 }
 
-/// Whether the shaders are written for the VAE in `weights` and tiles of `side` pixels: the published one is.
+/// Whether the shaders are written for the VAE in `weights` and tiles of `side` pixels: the published ones are.
 fn fits(weights: &Weights, side: usize) -> bool {
-    let shape = |name: &str| weights.entry(name).map(|e| e.shape).unwrap_or_default();
-    let head = |half: &str| shape(&format!("{half}.mid_block.attentions.0.to_q.weight")) == [HEAD, HEAD];
+    let entry = |name: &str| weights.entry(name).ok();
+    let head = |half: &str| entry(&format!("{half}.mid_block.attentions.0.to_q.weight")).is_some_and(|e| e.shape == [HEAD, HEAD]);
+    // FLUX.2's file also holds its latent's scale, which is not read here.
+    let layers = || weights.names_in_file_order().into_iter().filter(|n| !n.starts_with("bn."));
     (side / VAE_FACTOR).is_multiple_of(LANES)
         && head("encoder")
         && head("decoder")
-        && !weights.holds(Dtype::F32)
-        && !weights.has("quant_conv.weight")
-        && !weights.has("post_quant_conv.weight")
-        && weights.names_in_file_order().iter().filter(|n| n.contains("norm")).all(|n| shape(n).iter().all(|c| c.is_multiple_of(NORM_CHANNELS)))
+        && layers().all(|n| entry(&n).is_some_and(|e| e.dtype == Dtype::Bf16))
+        && layers().filter(|n| n.contains("norm")).all(|n| entry(&n).is_some_and(|e| e.shape.iter().all(|c| c.is_multiple_of(NORM_CHANNELS))))
 }
 
 /// The VAE on Candle's Metal device.
@@ -412,6 +417,9 @@ pub(crate) struct Vae {
     encode_middle: Middle,
     encode_norm: Norm,
     encode_out: Conv,
+    /// FLUX.2's two layers around the latent.
+    after_encoder: Option<Conv>,
+    before_decoder: Option<Conv>,
     decode_in: Conv,
     decode_middle: Middle,
     up: Vec<Stage>,
@@ -434,6 +442,8 @@ impl Vae {
         let encode_middle = b.middle("encoder.mid_block")?;
         let encode_norm = b.norm("encoder.conv_norm_out", HEAD)?;
         let encode_out = b.conv("encoder.conv_out", HEAD, 1)?;
+        let after_encoder = b.beside_the_latent("quant_conv", 2 * latent)?;
+        let before_decoder = b.beside_the_latent("post_quant_conv", latent)?;
         let decode_in = b.conv("decoder.conv_in", latent, 1)?;
         let decode_middle = b.middle("decoder.mid_block")?;
         let (up, last) = b.stages("decoder.up_blocks", "upsamplers", 1, HEAD)?;
@@ -452,6 +462,8 @@ impl Vae {
             encode_middle,
             encode_norm,
             encode_out,
+            after_encoder,
+            before_decoder,
             decode_in,
             decode_middle,
             up,
@@ -504,6 +516,7 @@ impl Vae {
         let x = self.layer(&x, Before::Nothing, &self.encode_in, None, DType::F32)?;
         let x = self.middle(&self.encode_middle, &self.stages(&self.down, Before::Nothing, x, stop)?)?;
         let moments = self.layer(&x, Before::NormAndSilu(&self.encode_norm), &self.encode_out, None, DType::F32)?;
+        let moments = self.after_encoder.iter().try_fold(moments, |x, conv| self.layer(&x, Before::Nothing, conv, None, DType::F32))?;
         planes(&moments, self.latent)
     }
 
@@ -511,6 +524,7 @@ impl Vae {
     pub(crate) fn decode(&self, latent: &[f32], l: usize, stop: &dyn Fn() -> bool) -> std::result::Result<Vec<f32>, Fault> {
         let z = Tensor::from_slice(latent, (self.latent, l, l), &Device::Cpu)?.permute((1, 2, 0))?.to_dtype(DType::F16)?;
         let z = z.contiguous()?.to_device(&self.device)?;
+        let z = self.before_decoder.iter().try_fold(z, |z, conv| self.layer(&z, Before::Nothing, conv, None, DType::F16))?;
         let x = self.layer(&z, Before::Nothing, &self.decode_in, None, DType::F16)?;
         let x = self.stages(&self.up, Before::Doubling, self.middle(&self.decode_middle, &x)?, stop)?;
         let picture = self.layer(&x, Before::NormAndSilu(&self.decode_norm), &self.decode_out, None, DType::F32)?;

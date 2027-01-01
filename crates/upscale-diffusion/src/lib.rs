@@ -30,7 +30,8 @@
 //!   it uses none of the publisher's code. The design and measurements are in docs/design/kandinsky-imagesr.md.
 //!
 //! The crate also runs FLUX.2 \[klein\] 4B ([`KleinRunner`]), which draws a picture again without its dust and scratches,
-//! or in colour: docs/design/dust-and-scratches.md and docs/design/colorize.md.
+//! or in colour: docs/design/dust-and-scratches.md and docs/design/colorize.md. `REPIXEL_DUST_KERNELS=burn`, `fast` or
+//! `joined` (no matrix units on a Mac) picks how it runs, for comparing.
 //!
 //! Written to the shared engine contract so it can move into craft-ai-integrations as is.
 
