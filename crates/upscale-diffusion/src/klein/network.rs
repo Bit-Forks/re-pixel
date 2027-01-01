@@ -15,6 +15,8 @@
 //! [`PcKernels::Fast`] each block's are unpacked once they are on the card and multiplied in f16 ([`Products`]).
 //! Everything else runs in f32 but the attention, which runs in f16 where the card has it.
 //!
+//! On a Mac [`crate::metal::Klein`] runs the same network from the same blocks, and this one only where that cannot.
+//!
 //! On a graphics card with memory of its own the blocks wait in the processor's memory and go to the card one at a time
 //! ([`Turns::On`]), as Fine detail's do; crate::transformer_burn says why nothing is uploaded inside a stretch of
 //! queued work.
@@ -50,16 +52,16 @@ const ATTENTION_SCORE_BYTES: usize = 64 << 20;
 pub(crate) struct Shape {
     pub(crate) width: usize,
     /// The feed-forward's width after its gate.
-    hidden: usize,
-    head: usize,
+    pub(crate) hidden: usize,
+    pub(crate) head: usize,
     /// The numbers in one token of the picture.
     pub(crate) patch: usize,
-    double_blocks: usize,
-    single_blocks: usize,
+    pub(crate) double_blocks: usize,
+    pub(crate) single_blocks: usize,
 }
 
 impl Shape {
-    fn read(file: &Gguf) -> Result<Shape, WeightsError> {
+    pub(crate) fn read(file: &Gguf) -> Result<Shape, WeightsError> {
         let count = |prefix: &str, probe: &str| (0..).take_while(|i| file.has(&format!("{prefix}.{i}.{probe}"))).count();
         let two = |name: &str| match file.tensor(name)?.shape.as_slice() {
             [out, input] => Ok((*out, *input)),
@@ -82,7 +84,7 @@ impl Shape {
         Ok(shape)
     }
 
-    fn heads(self) -> usize {
+    pub(crate) fn heads(self) -> usize {
         self.width / self.head
     }
 
@@ -94,17 +96,17 @@ impl Shape {
 
 /// One stream's layers in a double block. `M` is a matrix and `V` a row of numbers: in the processor's memory
 /// ([`TensorData`]) or on the card.
-struct Stream<M, V> {
-    query_key_value: M,
-    query_norm: V,
-    key_norm: V,
-    out: M,
-    widen: M,
-    narrow: M,
+pub(crate) struct Stream<M, V> {
+    pub(crate) query_key_value: M,
+    pub(crate) query_norm: V,
+    pub(crate) key_norm: V,
+    pub(crate) out: M,
+    pub(crate) widen: M,
+    pub(crate) narrow: M,
 }
 
 /// One block's layers.
-enum Block<M, V> {
+pub(crate) enum Block<M, V> {
     /// The picture's stream and the instruction's.
     Double(Box<[Stream<M, V>; 2]>),
     /// The joined stream: `narrow` takes the attention's result and the feed-forward's side by side.
@@ -232,32 +234,61 @@ fn repack(blocks: &[u8]) -> Vec<u8> {
     packed
 }
 
-/// Reads layers from the file into the processor's memory, checking each shape.
-struct Reader<'a> {
-    file: &'a mut Gguf,
-    shape: Shape,
+/// How the blocks' layers are kept once they are read.
+pub(crate) trait Keep {
+    type Matrix;
+    type Row;
+    type Error: From<WeightsError>;
+    /// The matrix `name`, or rows of it, `[out, input]`, from the file's `bytes`.
+    fn matrix(&self, name: &str, stored: Stored, bytes: &[u8], shape: [usize; 2]) -> Result<Self::Matrix, Self::Error>;
+    fn row(&self, values: Vec<f32>) -> Result<Self::Row, Self::Error>;
 }
 
-impl Reader<'_> {
-    fn row(&mut self, name: &str) -> Result<TensorData, WeightsError> {
-        let head = self.shape.head;
-        Ok(TensorData::new(self.file.floats(name, &[head])?, [head]))
+/// In the processor's memory, as Burn takes them.
+struct InMemory;
+
+impl Keep for InMemory {
+    type Matrix = TensorData;
+    type Row = TensorData;
+    type Error = WeightsError;
+
+    fn matrix(&self, name: &str, stored: Stored, bytes: &[u8], shape: [usize; 2]) -> Result<TensorData, WeightsError> {
+        part(name, stored, bytes, shape)
+    }
+
+    fn row(&self, values: Vec<f32>) -> Result<TensorData, WeightsError> {
+        let width = values.len();
+        Ok(TensorData::new(values, [width]))
+    }
+}
+
+/// Reads the blocks' layers from the file, checking each shape.
+pub(crate) struct Reader<'a, K> {
+    pub(crate) file: &'a mut Gguf,
+    pub(crate) shape: Shape,
+    pub(crate) keep: &'a K,
+}
+
+impl<K: Keep> Reader<'_, K> {
+    fn row(&mut self, name: &str) -> Result<K::Row, K::Error> {
+        let values = self.file.floats(name, &[self.shape.head])?;
+        self.keep.row(values)
     }
 
     /// The matrix `name`, `[out, input]`.
-    fn matrix(&mut self, name: &str, out: usize, input: usize) -> Result<TensorData, WeightsError> {
+    fn matrix(&mut self, name: &str, out: usize, input: usize) -> Result<K::Matrix, K::Error> {
         let (stored, bytes) = self.file.bytes(name, &[out, input])?;
-        part(name, stored, &bytes, [out, input])
+        self.keep.matrix(name, stored, &bytes, [out, input])
     }
 
     /// The matrix `name`, `[out.0 + out.1, input]`, as two that share its input.
-    fn two_matrices(&mut self, name: &str, out: (usize, usize), input: usize) -> Result<(TensorData, TensorData), WeightsError> {
+    fn two_matrices(&mut self, name: &str, out: (usize, usize), input: usize) -> Result<(K::Matrix, K::Matrix), K::Error> {
         let (stored, bytes) = self.file.bytes(name, &[out.0 + out.1, input])?;
         let (first, second) = bytes.split_at(bytes.len() / (out.0 + out.1).max(1) * out.0);
-        Ok((part(name, stored, first, [out.0, input])?, part(name, stored, second, [out.1, input])?))
+        Ok((self.keep.matrix(name, stored, first, [out.0, input])?, self.keep.matrix(name, stored, second, [out.1, input])?))
     }
 
-    fn stream(&mut self, block: usize, stream: &str) -> Result<Stream<TensorData, TensorData>, WeightsError> {
+    fn stream(&mut self, block: usize, stream: &str) -> Result<Stream<K::Matrix, K::Row>, K::Error> {
         let Shape { width, hidden, .. } = self.shape;
         let p = format!("double_blocks.{block}.{stream}");
         Ok(Stream {
@@ -270,7 +301,7 @@ impl Reader<'_> {
         })
     }
 
-    fn block(&mut self, index: usize) -> Result<HostBlock, WeightsError> {
+    pub(crate) fn block(&mut self, index: usize) -> Result<Block<K::Matrix, K::Row>, K::Error> {
         let Shape { width, hidden, double_blocks, .. } = self.shape;
         let Some(single) = index.checked_sub(double_blocks) else {
             return Ok(Block::Double(Box::new([self.stream(index, "img")?, self.stream(index, "txt")?])));
@@ -319,15 +350,15 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
 /// What one step's time does to every block's layer norms: rows of shifts, scales and gates, each a width long.
 pub(crate) struct Step {
     /// Shift, scale and gate for the attention, then for the feed-forward: the picture's stream, the instruction's.
-    double: [Vec<f32>; 2],
+    pub(crate) double: [Vec<f32>; 2],
     /// Shift, scale and gate.
-    single: Vec<f32>,
+    pub(crate) single: Vec<f32>,
     /// Shift and scale.
-    last: Vec<f32>,
+    pub(crate) last: Vec<f32>,
 }
 
 /// Works out the [`Step`] of each of `times` (1 is all noise, 0 the finished picture).
-fn steps(file: &mut Gguf, width: usize, noise: &[f32]) -> Result<Vec<Step>, WeightsError> {
+pub(crate) fn steps(file: &mut Gguf, width: usize, noise: &[f32]) -> Result<Vec<Step>, WeightsError> {
     let half = TIME_WIDTH / 2;
     let waves = |t: &f32| -> Vec<f32> {
         let angle = |i: usize| t * 1000.0 * (-(10_000f32).ln() * i as f32 / half as f32).exp();
@@ -398,6 +429,17 @@ pub(crate) struct Job<'a> {
     pub(crate) noise: &'a [f32],
 }
 
+impl Job<'_> {
+    /// Each instruction's tokens, for a network of `shape`.
+    pub(crate) fn words(&self, shape: Shape) -> Result<usize, WeightsError> {
+        let (width, numbers) = (shape.width, self.texts[0].len());
+        if numbers == 0 || !numbers.is_multiple_of(width) || self.texts.iter().any(|t| t.len() != numbers) {
+            return Err(WeightsError::Config(format!("a width of {width}, which is not the instructions'")));
+        }
+        Ok(numbers / width)
+    }
+}
+
 /// Where a run is: the instruction it follows and its step, each by its place in the [`Job`].
 #[derive(Clone, Copy)]
 pub(crate) struct At {
@@ -406,7 +448,7 @@ pub(crate) struct At {
 }
 
 /// The rotary angles, `[tokens, head / 2]`: the instruction's tokens, the picture being drawn, the picture given.
-fn angles(head: usize, text: usize, grid: usize) -> Vec<f32> {
+pub(crate) fn angles(head: usize, text: usize, grid: usize) -> Vec<f32> {
     let pairs = head / 2 / ROTARY_AXES;
     let frequencies: Vec<f32> = (0..pairs).map(|i| ROTARY_BASE.powf(-(i as f32) / pairs as f32)).collect();
     let square = |picture: f32| (0..grid * grid).map(move |i| [picture, (i / grid) as f32, (i % grid) as f32, 0.0]);
@@ -420,13 +462,9 @@ impl Network {
     pub(crate) fn load(file: &mut Gguf, job: &Job<'_>, device: &Device, turns: Turns, kernels: PcKernels) -> Result<Network, WeightsError> {
         let (shape, products) = (Shape::read(file)?, Products::on(device, kernels));
         let Shape { width, head, patch, .. } = shape;
-        let numbers = job.texts[0].len();
-        if numbers == 0 || !numbers.is_multiple_of(width) || job.texts.iter().any(|t| t.len() != numbers) {
-            return Err(WeightsError::Config(format!("a width of {width}, which is not the instructions'")));
-        }
-        let text = numbers / width;
+        let text = job.words(shape)?;
         let steps = steps(file, width, job.noise)?;
-        let mut reader = Reader { file, shape };
+        let mut reader = Reader { file, shape, keep: &InMemory };
         let (image_in, image_out) = (reader.matrix("img_in.weight", width, patch)?, reader.matrix("final_layer.linear.weight", patch, width)?);
         // On the card, each block's weights reach it before the next is read, so the processor holds one at a time.
         let keep = |block: HostBlock| if kernels == PcKernels::Fast { block.shared() } else { block };

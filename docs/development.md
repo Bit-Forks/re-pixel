@@ -90,7 +90,9 @@ taken, so when a graphics driver ends the app the last line names the step. `RUS
   `REPIXEL_FINE_DETAIL_KERNELS=burn` leaves them out, and `fast` uses them on any system where Fine detail runs on Burn, to
   compare. `PcKernels::from_env` in `crates/upscale-diffusion/src/runner.rs` is the one place that decides.
   Remove dust and scratches and Colorize have the same switch of their own, `REPIXEL_DUST_KERNELS`
-  (`kernels` in `crates/upscale-diffusion/src/klein/mod.rs`).
+  (`kernels` in `crates/upscale-diffusion/src/klein/mod.rs`). On a Mac, `burn` or `fast` also leaves out RePixel's own shaders
+  for them, and `joined` only the chip's matrix units
+  ([design/dust-and-scratches.md](design/dust-and-scratches.md#faster-on-a-mac)).
 - On a Mac, much of that work runs through RePixel's own shaders, on an M5 or later on the chip's matrix units
   ([design/kandinsky-imagesr.md](design/kandinsky-imagesr.md#on-a-mac-repixels-own-shaders)).
   The VAE runs on those units too, and on Burn everywhere else.

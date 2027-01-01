@@ -1,12 +1,15 @@
-//! RePixel's own shaders for the transformer on Candle, as Candle custom operations:
+//! RePixel's own shaders for a Mac, as Candle custom operations. For Fine detail:
 //! - [`Steps`]: the small steps between a block's matrix products (norms, residuals, rotary positions), each in one pass
 //!   where Candle makes several. For every Mac with Apple silicon.
 //! - [`Units`]: the matrix products and the attention on the matrix units of an M5's graphics cores, which Candle 0.11.1
 //!   does not reach. Only where the chip has them and macOS compiles their shaders (26.2 on).
-//! - [`Vae`]: the whole VAE on the same units, instead of Burn's.
+//! - [`Vae`]: the whole VAE on the same units, instead of Burn's. FLUX.2 \[klein\] uses it too.
 //!
-//! Both round where Candle's way rounds, so the picture is the same up to rounding. What a computer cannot run is left out
-//! as the model is loaded, and Candle's own operations do that work. Measurements: docs/design/kandinsky-imagesr.md.
+//! [`Klein`] is FLUX.2 \[klein\]'s transformer, with steps and units of its own.
+//!
+//! They round where the way without them rounds, so the picture is the same up to rounding. What a computer cannot run is
+//! left out as the model is loaded, and Candle's own operations or Burn do that work. Measurements:
+//! docs/design/kandinsky-imagesr.md and docs/design/dust-and-scratches.md.
 
 use crate::MacShaders;
 use crate::config::Config;
@@ -16,7 +19,9 @@ use candle_metal_kernels::metal::{ComputeCommandEncoder, ComputePipeline, Consta
 use objc2_metal::{MTLDevice, MTLGPUFamily, MTLSize};
 use std::sync::Arc;
 
+mod klein;
 mod vae;
+pub(crate) use klein::Klein;
 pub(crate) use vae::Vae;
 
 /// The head width both sets of shaders are written for: the published model's.
@@ -50,7 +55,7 @@ pub(crate) fn load(device: &Device, config: &Config, wanted: MacShaders) -> (Opt
 
 /// The shaders, or `None` with the reason in the log where they do not compile (a macOS before the one they need).
 fn ready<T>(what: &str, made: std::result::Result<T, MetalKernelError>) -> Option<T> {
-    made.inspect_err(|e| log::info!("Fine detail works without {what}: {e}")).ok()
+    made.inspect_err(|e| log::info!("the model works without {what}: {e}")).ok()
 }
 
 /// The kernel `name`, its function constants set to `constants` in their order.
@@ -103,7 +108,7 @@ impl Run<'_> {
 /// Where an input's values begin in its buffer. The kernels step from row to row themselves, so the values of a row must
 /// lie side by side; only the parts of a joined layer's result have more between their rows.
 fn begins(storage: &MetalStorage, layout: &Layout) -> Result<usize> {
-    if !layout.is_contiguous() && !matches!(layout.stride(), [_, _, 1]) {
+    if !layout.is_contiguous() && !matches!(layout.stride(), [.., 1]) {
         bail!("a shader cannot read this layout: {layout:?}");
     }
     Ok(layout.start_offset() * candle_core::backend::BackendStorage::dtype(storage).size_in_bytes())
@@ -235,7 +240,7 @@ impl Units {
             product: kernel("product", false, false)?,
             product_and_bias: kernel("product", true, false)?,
             product_and_gelu: kernel("product", false, true)?,
-            attend: kernel("attend", false, false)?,
+            attend: kernel("attend_bf16", false, false)?,
             attend_near: kernel("attend_near", false, false)?,
         })
     }

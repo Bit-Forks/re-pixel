@@ -41,6 +41,9 @@ Newest first. **Before** is RePixel without the change, **after** is with it.
 
 | Change | Released in | Model | Computer | Before | After | Difference |
 |---|---|---|---|---|---|---|
+| RePixel's own shaders on a Mac for the dust model too ([note](progress/2027-01-01-dust-and-colorize-faster-on-a-mac.md)) | not yet | Remove dust and scratches | M5 Pro | 19.3 s | 6.2 s | **13.1 s faster** (68%), and loading 19 s faster |
+| | | Colorize | M5 Pro | 19.2 s | 6.1 s | **13.1 s faster** (68%), and loading 20 s faster |
+| | | Remove dust and scratches, Colorize | M1 to M4 | not measured | not measured | about 20% faster by a test on the M5 Pro without its matrix units |
 | The faster kernels on Windows for the dust model too ([note](progress/2026-12-31-dust-and-colorize-faster-on-windows.md)) | not yet | Colorize | RTX 3070 | 134 s | 19 s | **115 s faster** (86%), and the first one 93 s faster |
 | | | Remove dust and scratches | RTX 3070 | 134 s | 18 s | **116 s faster** (87%), and the first tile 110 s faster |
 | The faster kernels on Windows too ([note](progress/2026-12-31-fine-detail-faster-on-windows.md)) | not yet | Fine detail | RTX 3070 | 45 s | 12 s | **33 s faster** (74%), and the first tile 15 to 30 s faster |

@@ -68,28 +68,29 @@ kernel void product(device bfloat* y [[buffer(0)]], constant Sizes& s [[buffer(1
 /// Attention over the whole tile for 32 queries of a head: queries and keys [heads, tokens, HEAD], values and result
 /// [tokens, heads x HEAD]. The softmax is worked out as the keys go by, KEYS at a time: each query keeps its largest score so
 /// far, and scales down what it has gathered when a larger one comes.
-kernel void attend(device bfloat* y [[buffer(0)]], constant Sizes& s [[buffer(1)]], device bfloat* q [[buffer(2)]],
-                   device bfloat* k [[buffer(3)]], device bfloat* v [[buffer(4)]],
+template <typename T>
+kernel void attend(device T* y [[buffer(0)]], constant Sizes& s [[buffer(1)]], device T* q [[buffer(2)]],
+                   device T* k [[buffer(3)]], device T* v [[buffer(4)]],
                    uint2 g [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]]) {
     using E = dextents<int, 2>;
     threadgroup float scores[32 * KEYS];
     threadgroup half weights[32 * KEYS];
     threadgroup float factor[32];
     const int wide = s.heads * HEAD;
-    tensor<device bfloat, E, tensor_inline> a(q + (ulong(g.y) * s.tokens + g.x * 32) * HEAD, E(HEAD, 32));
+    tensor<device T, E, tensor_inline> a(q + (ulong(g.y) * s.tokens + g.x * 32) * HEAD, E(HEAD, 32));
     tensor<threadgroup half, E, tensor_inline> p(weights, E(KEYS, 32));
     constexpr auto scoring = matmul2d_descriptor(32, KEYS, HEAD, false, true, false);
     constexpr auto gathering = matmul2d_descriptor(32, HEAD, KEYS, false, false, false, matmul2d_descriptor::mode::multiply_accumulate);
     matmul2d<scoring, execution_simdgroup> score;
     matmul2d<gathering, execution_simdgroup> gather;
-    auto o = gather.get_destination_cooperative_tensor<decltype(p), decltype(a), float>();
+    auto o = gather.template get_destination_cooperative_tensor<decltype(p), decltype(a), float>();
     #pragma clang loop unroll(full)
     for (ushort i = 0; i < o.get_capacity(); ++i) if (o.is_valid_element(i)) o[i] = 0;
     float top = -1e30f, sum = 0;
     for (uint at = 0; at < s.tokens; at += KEYS) {
-        tensor<device bfloat, E, tensor_inline> b(k + (ulong(g.y) * s.tokens + at) * HEAD, E(HEAD, KEYS));
-        tensor<device bfloat, E, tensor_inline> c(v + ulong(at) * s.wide + g.y * HEAD, E(HEAD, KEYS), array<int, 2>{1, int(s.wide)});
-        auto t = score.get_destination_cooperative_tensor<decltype(a), decltype(b), float>();
+        tensor<device T, E, tensor_inline> b(k + (ulong(g.y) * s.tokens + at) * HEAD, E(HEAD, KEYS));
+        tensor<device T, E, tensor_inline> c(v + ulong(at) * s.wide + g.y * HEAD, E(HEAD, KEYS), array<int, 2>{1, int(s.wide)});
+        auto t = score.template get_destination_cooperative_tensor<decltype(a), decltype(b), float>();
         score.run(a, b, t);
         #pragma clang loop unroll(full)
         for (ushort i = 0; i < t.get_capacity(); ++i) {
@@ -118,9 +119,11 @@ kernel void attend(device bfloat* y [[buffer(0)]], constant Sizes& s [[buffer(1)
     for (ushort i = 0; i < o.get_capacity(); ++i) {
         if (!o.is_valid_element(i)) continue;
         const auto e = o.get_multidimensional_index(i);
-        y[(ulong(g.x) * 32 + e[1]) * wide + g.y * HEAD + e[0]] = bfloat(o[i] * factor[e[1]]);
+        y[(ulong(g.x) * 32 + e[1]) * wide + g.y * HEAD + e[0]] = T(o[i] * factor[e[1]]);
     }
 }
+template [[host_name("attend_bf16")]] kernel void attend<bfloat>(device bfloat*, constant Sizes&, device bfloat*, device bfloat*, device bfloat*, uint2, uint);
+template [[host_name("attend_f16")]] kernel void attend<half>(device half*, constant Sizes&, device half*, device half*, device half*, uint2, uint);
 
 /// The light version's attention, on a grid of SIDE x SIDE tokens, for 32 queries of a head: two rows of 16. Each sees the
 /// 31 x 31 tokens around it, moved inwards at the edges (neighborhood.rs). The keys go by a row of the grid at a time, 48 of

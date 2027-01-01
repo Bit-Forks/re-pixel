@@ -1,19 +1,23 @@
 //! The dust model's runner against the shared engine contract, with a small synthetic model of the same architecture in
 //! the published file's form (GGUF, 4 bits), and against damaged files.
 
-use crate::{Synth, Values, gpu, models_dir, png, psnr, scene, synthetic_vae, tuning_alone};
+use crate::{Synth, Values, candle, gpu, models_dir, png, psnr, scene, synthetic_vae, synthetic_vae_of, tuning_alone};
 use craft::image_codecs::{ChannelLayout, SampleType, decode};
 use craft_ai_core::{CapabilityId, ErrorKind, InputRole, Payload, Request};
 use craft_ai_engine::testing::check_runner_paced;
 use craft_ai_engine::{LoadedModel, RunContext};
 use repixel_upscale_diffusion::{
-    EDIT_PARAM, Edit, Instruction, Instructions, KLEIN_CAPABILITY, KLEIN_FILE, KLEIN_TILE, KLEIN_VAE_FILE, KleinRunner, LoadedKlein, PcKernels, Turns,
+    EDIT_PARAM, Edit, Instruction, Instructions, KLEIN_CAPABILITY, KLEIN_FILE, KLEIN_TILE, KLEIN_VAE_FILE, KleinRunner, LoadedKlein, MacShaders, PcKernels,
+    Turns,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// The toy network's width, the numbers in one of its tokens, and the side of its tile.
+/// The toy network's width, the width of its heads, its instructions' tokens, the numbers in one token, and the side of its
+/// tile.
 const WIDTH: usize = 64;
+const HEAD: usize = 32;
+const WORDS: usize = 8;
 const PATCH: usize = 128;
 const TILE: u32 = 64;
 
@@ -78,42 +82,53 @@ impl Toy {
         self.push(name, &[out, input], BF16, bytes);
     }
 
-    fn ones(&mut self, name: &str, n: usize) {
-        self.push(name, &[n], F32, 1f32.to_le_bytes().repeat(n));
+    /// A norm's factors, from 0.5 to 1.5.
+    fn factors(&mut self, name: &str, n: usize) {
+        let bytes = (0..n).flat_map(|_| (1.0 + self.values.next() / 2.0).to_le_bytes()).collect();
+        self.push(name, &[n], F32, bytes);
     }
 
     fn new() -> Toy {
+        Toy::with_heads(WIDTH, HEAD)
+    }
+
+    /// A network of `width` in heads of `head`.
+    fn with_heads(width: usize, head: usize) -> Toy {
         let mut t = Toy { entries: Vec::new(), values: Values(11) };
-        t.bf16("img_in.weight", WIDTH, PATCH, 0.1);
-        t.bf16("time_in.in_layer.weight", WIDTH, 256, 0.1);
-        t.bf16("time_in.out_layer.weight", WIDTH, WIDTH, 0.1);
+        t.bf16("img_in.weight", width, PATCH, 0.1);
+        t.bf16("time_in.in_layer.weight", width, 256, 0.1);
+        t.bf16("time_in.out_layer.weight", width, width, 0.1);
         // Large enough that the picture shows a mistake in the blocks' layers: their gates come from here.
-        t.bf16("double_stream_modulation_img.lin.weight", 6 * WIDTH, WIDTH, 3.0);
-        t.bf16("double_stream_modulation_txt.lin.weight", 6 * WIDTH, WIDTH, 3.0);
-        t.bf16("single_stream_modulation.lin.weight", 3 * WIDTH, WIDTH, 3.0);
-        t.bf16("final_layer.adaLN_modulation.1.weight", 2 * WIDTH, WIDTH, 0.1);
-        t.bf16("final_layer.linear.weight", PATCH, WIDTH, 0.1);
+        t.bf16("double_stream_modulation_img.lin.weight", 6 * width, width, 3.0);
+        t.bf16("double_stream_modulation_txt.lin.weight", 6 * width, width, 3.0);
+        t.bf16("single_stream_modulation.lin.weight", 3 * width, width, 3.0);
+        t.bf16("final_layer.adaLN_modulation.1.weight", 2 * width, width, 0.1);
+        t.bf16("final_layer.linear.weight", PATCH, width, 0.1);
         for stream in ["img", "txt"] {
             let p = format!("double_blocks.0.{stream}");
-            t.q4(&format!("{p}_attn.qkv.weight"), 3 * WIDTH, WIDTH);
-            t.ones(&format!("{p}_attn.norm.query_norm.scale"), 32);
-            t.ones(&format!("{p}_attn.norm.key_norm.scale"), 32);
-            t.q4(&format!("{p}_attn.proj.weight"), WIDTH, WIDTH);
-            t.q4(&format!("{p}_mlp.0.weight"), 4 * WIDTH, WIDTH);
-            t.q4(&format!("{p}_mlp.2.weight"), WIDTH, 2 * WIDTH);
+            t.q4(&format!("{p}_attn.qkv.weight"), 3 * width, width);
+            t.factors(&format!("{p}_attn.norm.query_norm.scale"), head);
+            t.factors(&format!("{p}_attn.norm.key_norm.scale"), head);
+            t.q4(&format!("{p}_attn.proj.weight"), width, width);
+            t.q4(&format!("{p}_mlp.0.weight"), 4 * width, width);
+            t.q4(&format!("{p}_mlp.2.weight"), width, 2 * width);
         }
-        t.q4("single_blocks.0.linear1.weight", 7 * WIDTH, WIDTH);
-        t.q4("single_blocks.0.linear2.weight", WIDTH, 3 * WIDTH);
-        t.ones("single_blocks.0.norm.query_norm.scale", 32);
-        t.ones("single_blocks.0.norm.key_norm.scale", 32);
+        t.q4("single_blocks.0.linear1.weight", 7 * width, width);
+        t.q4("single_blocks.0.linear2.weight", width, 3 * width);
+        t.factors("single_blocks.0.norm.query_norm.scale", head);
+        t.factors("single_blocks.0.norm.key_norm.scale", head);
         t
     }
 }
 
 /// The toy model's files in `dir`: the VAE's path, its transformer beside it.
 fn model(dir: &Path) -> PathBuf {
-    std::fs::write(dir.join(KLEIN_FILE), gguf(&Toy::new().entries)).unwrap();
-    let mut vae: Synth = synthetic_vae(32);
+    files(dir, &Toy::new(), synthetic_vae(32))
+}
+
+/// The files of `network` and `vae` in `dir`.
+fn files(dir: &Path, network: &Toy, mut vae: Synth) -> PathBuf {
+    std::fs::write(dir.join(KLEIN_FILE), gguf(&network.entries)).unwrap();
     vae.fill("bn.running_mean", &[PATCH], 0.0, candle_core::DType::F32);
     vae.fill("bn.running_var", &[PATCH], 1.0, candle_core::DType::F32);
     let path = dir.join(KLEIN_VAE_FILE);
@@ -121,15 +136,20 @@ fn model(dir: &Path) -> PathBuf {
     path
 }
 
-/// The runner for tiles of [`TILE`], told one of two things, each eight tokens long.
+/// The runner for tiles of [`TILE`], told one of two things, each [`WORDS`] long.
 fn runner() -> KleinRunner {
     runner_for(TILE)
 }
 
 /// [`runner`] for tiles of `tile` pixels.
 fn runner_for(tile: u32) -> KleinRunner {
+    runner_told(tile, WORDS, WIDTH)
+}
+
+/// A runner for tiles of `tile` pixels, told `words` tokens of `width` numbers for each edit.
+fn runner_told(tile: u32, words: usize, width: usize) -> KleinRunner {
     let mut values = Values(3);
-    let mut told = || Instruction::from_tokens((0..8 * WIDTH).map(|_| values.next()).collect());
+    let mut told = || Instruction::from_tokens((0..words * width).map(|_| values.next()).collect());
     KleinRunner::with(Instructions { remove_dust: told(), colorize: told() }, tile).unwrap()
 }
 
@@ -229,6 +249,57 @@ fn the_fast_kernels_for_a_pc_draw_the_same_dust_tile() {
     }
 }
 
+/// Each of RePixel's own sets of shaders that this computer runs, against Burn, for both edits and with the VAE's layers that
+/// only this model has.
+#[test]
+fn the_shaders_for_a_mac_draw_what_burn_draws_of_the_dust_model() {
+    if !gpu() || !candle() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (width, side) = (256, 256);
+    let mut vae = synthetic_vae_of(32, [128, 128, 128, 512]);
+    vae.conv("quant_conv", 64, 64, 1);
+    vae.conv("post_quant_conv", 32, 32, 1);
+    let weights = files(dir.path(), &Toy::with_heads(width, 128), vae);
+    let _alone = tuning_alone();
+    // The matrix units take whole groups of tokens only; eight words leave them out.
+    for (words, most) in [(64, MacShaders::MatrixUnits), (8, MacShaders::Joined)] {
+        let load = |shaders| runner_told(side, words, width).load_with_shaders(&weights, shaders).unwrap();
+        let draw = |model: &LoadedKlein| [Edit::RemoveDust, Edit::Colorize].map(|e| model.draw_rgb(&scene(side), e).unwrap());
+        let burn = load(MacShaders::Candle);
+        assert_eq!(burn.shaders(), MacShaders::Candle, "the old way can be forced");
+        let reference = draw(&burn);
+        let edits = psnr(&reference[0], &reference[1]);
+        for shaders in [MacShaders::Joined, MacShaders::MatrixUnits] {
+            let model = load(shaders);
+            if model.shaders() != shaders.min(most) {
+                eprintln!("skipped: this computer does not run {shaders:?}");
+                continue;
+            }
+            for (ours, reference) in draw(&model).iter().zip(&reference) {
+                let apart = psnr(ours, reference);
+                eprintln!("{words} words, {:?}: {apart:.1} dB from Burn, the edits {edits:.1} dB from each other", model.shaders());
+                assert!(apart > 50.0 && apart > edits + 5.0, "{words} words, {shaders:?}: {apart:.1} dB from Burn");
+            }
+        }
+    }
+    let bad = Request::new(CapabilityId::parse(KLEIN_CAPABILITY).unwrap());
+    let pace = std::time::Duration::from_millis(50);
+    check_runner_paced(Arc::new(runner_told(side, 64, width)), &weights, &request(side), &bad, ErrorKind::InvalidRequest, pace).unwrap();
+}
+
+/// Heads of another width than the shaders are written for.
+#[test]
+fn a_network_the_shaders_do_not_fit_runs_on_burn() {
+    if !gpu() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let loaded = runner().load_with_shaders(&model(dir.path()), MacShaders::MatrixUnits).unwrap();
+    assert_eq!(loaded.shaders(), MacShaders::Candle);
+}
+
 #[test]
 fn damaged_and_hostile_gguf_files_are_errors_not_panics() {
     let dir = tempfile::tempdir().unwrap();
@@ -288,6 +359,6 @@ fn the_published_dust_model_matches_the_publishers_pipeline() {
     let ours: Vec<u8> = (128..384).flat_map(|y| drawn[(y * side + 128) * 3..(y * side + 384) * 3].to_vec()).collect();
     let theirs = decode(include_bytes!("reference/klein-dust.png")).unwrap().convert(ChannelLayout::Rgb, SampleType::U8).into_data();
     let db = psnr(&ours, &theirs);
-    eprintln!("{db:.2} dB from the publisher's pipeline (at least {MIN_PSNR} dB)");
+    eprintln!("{db:.2} dB from the publisher's pipeline (at least {MIN_PSNR} dB), shaders: {:?}", model.shaders());
     assert!(db >= MIN_PSNR, "{db:.2} dB");
 }
