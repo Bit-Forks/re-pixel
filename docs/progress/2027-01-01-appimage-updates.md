@@ -38,10 +38,15 @@ On the Mac, which cannot run Linux programs:
   2026-12-31, over a local server that redirects as GitHub does. The result was the newer AppImage, byte for byte. Its `.zsync` was made
   with zsync-rs, not with our build.
 
-**An update saves little.** In the rehearsal 59.6 of 64.5 MB were still downloaded: nearly all of the file is the two programs, packed,
-and they change with every build. What people gain is that the tool finds and installs the new version for them.
+On GitHub's machines (the Installers workflow), for x86_64 and aarch64: the real AppImages are packed with their `.zsync`, and the new
+checks pass. With those files, on the Mac:
+- zsync-rs updated an older x86_64 AppImage to the new one, byte for byte, and downloaded the aarch64 one whole, for want of an older one;
+- each AppImage's update information finds its own `.zsync` among the files of both processors, and no other.
+
+**An update to a new version saves little.** In the rehearsal RePixel's code had changed, as it does in every version, and 59.6 of 64.5 MB
+were still downloaded: nearly all of the file is the two programs, packed. Between two builds of the same code it was 0.1 MB. What people
+gain is that the tool finds and installs the new version for them.
 
 Not checked yet:
-- a real AppImage and its `.zsync`: the Installers workflow builds and checks them on GitHub's machines;
-- an update with the files our own build makes, and with AppImageUpdate or AppManager on a Linux desktop;
+- an update with AppImageUpdate or AppManager on a Linux desktop, and from a real release on GitHub;
 - `shellcheck`, which is not installed here.

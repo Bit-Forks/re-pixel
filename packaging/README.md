@@ -56,7 +56,7 @@ which have no graphics card.
   - **Nothing is installed**, so there is no menu entry until a tool such as AppImageLauncher or Gear Lever adds it.
   - **Updates:** RePixel does not look for updates itself; a tool such as AppImageUpdate or AppManager does. The AppImage says where:
     the latest release on GitHub, and there the `RePixel-*-linux-<arch>.AppImage.zsync` for its own processor. With that file the
-    tool downloads only the parts that changed, which is still most of the file: about 60 of 64 MB between two builds of 2026-12-31.
+    tool downloads only the parts that changed, which is most of the file when RePixel's code changed: 60 of 64 MB in a test.
     appimagetool makes it, and the script stops if it did not. The AppImage's own menu
     entry also has the `X-AppImage-*` lines (name, version, processor, homepage, update address) that some managers read; the other
     packages do not have them.
