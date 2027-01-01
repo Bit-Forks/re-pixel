@@ -102,7 +102,7 @@ Get the latest version from [Releases](https://github.com/juansebsol/re-pixel/re
 |---|---|---|
 | macOS, Apple silicon | `.dmg` | Open it and drag RePixel to Applications. |
 | Windows x64, ARM64 | `.msi`, `-portable.zip` | Installs for the current user, no administrator needed. The `.zip` runs without installing. |
-| Linux x86_64, aarch64 | `.deb`, `.rpm`, `.AppImage`, `.tar.gz` | Needs glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 or later. The `.AppImage` (in versions after 0.7.0) runs without installing. |
+| Linux x86_64, aarch64 | `.deb`, `.rpm`, `.AppImage`, `.tar.gz` | Needs glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 or later. The `.AppImage` runs without installing. |
 
 The Windows ARM64 and Linux aarch64 versions have only been tested on GitHub's machines, which have no graphics card.
 

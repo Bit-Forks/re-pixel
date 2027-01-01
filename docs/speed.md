@@ -8,21 +8,23 @@ How long each model takes now, and how long it took before and after each change
   times by Text.
 - **Loading** happens once, before the first picture. It is not part of the other times.
 
-## Current speed (0.7.0)
+## Current speed (0.8.0)
 
 | Model | Computer | Time | Loading, once |
 |---|---|---|---|
-| Fine detail | M5 Pro | 11.9 s a tile | about 16 s |
-| Fine detail | RTX 3070 | 45 s a tile (measured 2026-12-31) | about 37 s |
-| Fine detail | Tesla T4 | 168 s a tile | about 13 s |
-| Fine detail, light version | M5 Pro | 11.1 s a tile | about 14 s |
-| Fine detail, light version | Tesla T4 | 151 s a tile | about 7 s |
-| Remove dust and scratches | M5 Pro | 17.0 s a tile | about 22 s |
-| Remove dust and scratches | RTX 3070 | 134 s a tile (measured 2026-12-31) | about 29 s |
-| Remove dust and scratches | Tesla T4 | about 8 minutes a tile | about 12 s |
-| Colorize | M5 Pro | 16.8 s a picture | about 21 s |
-| Colorize | RTX 3070 | 134 s a picture (measured 2026-12-31) | about 32 s |
-| Colorize | Tesla T4 | 491 s a picture | about 12 s |
+| Fine detail | M5 Pro | 4.1 s a tile | about 4 s |
+| Fine detail | RTX 3070 | 12 s a tile | about 32 s |
+| Fine detail | Tesla T4 | 29 s a tile | about 25 s |
+| Fine detail | L4 | 10.5 s a tile | not recorded |
+| Fine detail, light version | M5 Pro | 5.3 s a tile, before the VAE got faster too | not measured |
+| Fine detail, light version | Tesla T4 | 18 s a tile | about 19 s |
+| Fine detail, light version | L4 | 7 s a tile | not recorded |
+| Remove dust and scratches | M5 Pro | 6.2 s a tile | about 4 s |
+| Remove dust and scratches | RTX 3070 | 18 s a tile | about 35 s |
+| Remove dust and scratches | Tesla T4 | 43 s a tile | about 24 s |
+| Colorize | M5 Pro | 6.1 s a picture | about 4 s |
+| Colorize | RTX 3070 | 19 s a picture | about 35 s, as for dust: the same model |
+| Colorize | Tesla T4 | 43 s a picture | about 24 s |
 | General | M5 Pro | 2.0 s for the whole photo | about 3 s |
 | Art | M5 Pro | 1.3 s for the whole photo | about 3 s |
 | Photo | M5 Pro | 12.3 s for the part | about 20 s |
@@ -32,8 +34,9 @@ How long each model takes now, and how long it took before and after each change
 | Faces, with General | M5 Pro | 0.8 s for the part, one face | about 22 s |
 | Compression repair, with General | M5 Pro | 1.8 s for the part | about 10 s |
 
-The M5 Pro times are from 2026-12-26 to 28. The changes after them (pull requests 70 and 72) do not change what the models
-calculate on a Mac.
+Fine detail, Remove dust and scratches and Colorize are from 2026-12-29 to 2027-01-01. The other M5 Pro times are from 2026-12-26 to
+28: nothing since then changes what those models calculate. After installing, the first picture on a PC takes longer, while the
+graphics driver compiles the shaders.
 
 ## Before and after each change
 
@@ -41,19 +44,19 @@ Newest first. **Before** is RePixel without the change, **after** is with it.
 
 | Change | Released in | Model | Computer | Before | After | Difference |
 |---|---|---|---|---|---|---|
-| RePixel's own shaders on a Mac for the dust model too ([note](progress/2027-01-01-dust-and-colorize-faster-on-a-mac.md)) | not yet | Remove dust and scratches | M5 Pro | 19.3 s | 6.2 s | **13.1 s faster** (68%), and loading 19 s faster |
+| RePixel's own shaders on a Mac for the dust model too ([note](progress/2027-01-01-dust-and-colorize-faster-on-a-mac.md)) | 0.8.0 | Remove dust and scratches | M5 Pro | 19.3 s | 6.2 s | **13.1 s faster** (68%), and loading 19 s faster |
 | | | Colorize | M5 Pro | 19.2 s | 6.1 s | **13.1 s faster** (68%), and loading 20 s faster |
 | | | Remove dust and scratches, Colorize | M1 to M4 | not measured | not measured | about 20% faster by a test on the M5 Pro without its matrix units |
-| The faster kernels on Windows for the dust model too ([note](progress/2026-12-31-dust-and-colorize-faster-on-windows.md)) | not yet | Colorize | RTX 3070 | 134 s | 19 s | **115 s faster** (86%), and the first one 93 s faster |
+| The faster kernels on Windows for the dust model too ([note](progress/2026-12-31-dust-and-colorize-faster-on-windows.md)) | 0.8.0 | Colorize | RTX 3070 | 134 s | 19 s | **115 s faster** (86%), and the first one 93 s faster |
 | | | Remove dust and scratches | RTX 3070 | 134 s | 18 s | **116 s faster** (87%), and the first tile 110 s faster |
-| The faster kernels on Windows too ([note](progress/2026-12-31-fine-detail-faster-on-windows.md)) | not yet | Fine detail | RTX 3070 | 45 s | 12 s | **33 s faster** (74%), and the first tile 15 to 30 s faster |
-| Faster kernels on Linux for the dust model too ([note](progress/2026-12-30-dust-and-colorize-faster-on-linux.md)) | not yet | Colorize, and a tile of Remove dust and scratches | Tesla T4 | 491 s | 43 s | **448 s faster** (91%), and the first one 463 s faster |
-| Faster kernels on Linux ([note](progress/2026-12-30-fine-detail-faster-on-linux.md)) | not yet | Fine detail | Tesla T4 | 168 s | 29 s | **139 s faster** (83%), and the first tile 150 s faster |
+| The faster kernels on Windows too ([note](progress/2026-12-31-fine-detail-faster-on-windows.md)) | 0.8.0 | Fine detail | RTX 3070 | 45 s | 12 s | **33 s faster** (74%), and the first tile 15 to 30 s faster |
+| Faster kernels on Linux for the dust model too ([note](progress/2026-12-30-dust-and-colorize-faster-on-linux.md)) | 0.8.0 | Colorize, and a tile of Remove dust and scratches | Tesla T4 | 491 s | 43 s | **448 s faster** (91%), and the first one 463 s faster |
+| Faster kernels on Linux ([note](progress/2026-12-30-fine-detail-faster-on-linux.md)) | 0.8.0 | Fine detail | Tesla T4 | 168 s | 29 s | **139 s faster** (83%), and the first tile 150 s faster |
 | | | Fine detail, light version | Tesla T4 | 151 s | 18 s | **133 s faster** (88%), and the first tile 175 s faster |
 | | | Fine detail | L4 | 87 s | 10.5 s | **76 s faster** (88%) |
 | | | Fine detail, light version | L4 | 80 s | 7 s | **73 s faster** (91%) |
-| The VAE on an M5's matrix units ([note](progress/2026-12-30-fine-detail-vae-on-a-mac.md)) | not yet | Fine detail | M5 Pro | 7.2 s | 4.1 s | **3.1 s faster** (43%), and loading 12 s faster |
-| RePixel's own shaders on a Mac ([note](progress/2026-12-29-fine-detail-faster-on-a-mac.md)) | not yet | Fine detail | M5 Pro | 13.0 s | 6.3 s | **6.7 s faster** (52%) |
+| The VAE on an M5's matrix units ([note](progress/2026-12-30-fine-detail-vae-on-a-mac.md)) | 0.8.0 | Fine detail | M5 Pro | 7.2 s | 4.1 s | **3.1 s faster** (43%), and loading 12 s faster |
+| RePixel's own shaders on a Mac ([note](progress/2026-12-29-fine-detail-faster-on-a-mac.md)) | 0.8.0 | Fine detail | M5 Pro | 13.0 s | 6.3 s | **6.7 s faster** (52%) |
 | | | Fine detail, light version | M5 Pro | 11.5 s | 5.3 s | **6.2 s faster** (54%) |
 | | | Fine detail | M1 to M4 | not measured | not measured | about 14% faster by a test on the M5 Pro without its matrix units |
 | No leftovers of the pieces on a Mac ([note](progress/2026-12-28-mac-slowdown.md)) | 0.7.0 | Remove dust and scratches | M5 Pro | 17.9 s | 17.0 s | **0.9 s faster** (5%), as in 0.6.0 |

@@ -21,7 +21,7 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 | [7](#7-keep-the-original-files-date) | Keep the original file's date | Export | 2026-12-14, [GitHub #19](https://github.com/juansebsol/re-pixel/issues/19) | Shipped in 0.6.0 |
 | [8](#8-cuda-on-nvidia-graphics-cards) | CUDA on NVIDIA graphics cards | Graphics cards | 2026-12-13, [GitHub #16](https://github.com/juansebsol/re-pixel/issues/16) | New |
 | [9](#9-save-settings-as-named-presets) | Save settings as named presets | Settings | 2026-12-20 | Shipped in 0.7.0 |
-| [10](#10-an-appimage-for-linux) | An AppImage for Linux | Linux | 2026-12-18, [GitHub #29](https://github.com/juansebsol/re-pixel/issues/29) | In progress |
+| [10](#10-an-appimage-for-linux) | An AppImage for Linux | Linux | 2026-12-18, [GitHub #29](https://github.com/juansebsol/re-pixel/issues/29) | Shipped in 0.8.0 |
 | [11](#11-the-interface-in-other-languages) | The interface in other languages | Interface | 2026-12-27, [GitHub #57](https://github.com/juansebsol/re-pixel/issues/57) | Shipped in 0.7.0 |
 | [12](#12-open-heic-photos) | Open HEIC photos | Import | 2026-12-27, [GitHub #62](https://github.com/juansebsol/re-pixel/issues/62) | Shipped in 0.7.0 |
 
@@ -72,7 +72,7 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 
 - **Asked:** 2026-12-11, by more than one person; where it was asked was not recorded.
 - **What they want:** RePixel as a Flatpak, installable from Flathub on any Linux.
-- **Today:** there are a `.deb`, an `.rpm` and a `.tar.gz`, and an AppImage is being added (request 10). A Flatpak is planned
+- **Today:** there are a `.deb`, an `.rpm`, a `.tar.gz` and, since 0.8.0, an AppImage (request 10). A Flatpak is planned
   beside them ([Windows and Linux plan](design/windows-linux.md)): it is installed and updated through Flathub.
 - **What it would take:**
   - granting the shared AI folder (`~/.config/ArtCraft`) and the graphics card through the sandbox;
@@ -194,7 +194,7 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 - **Still needed:** a try of the window on a Linux desktop, and of a real update with one of these tools. GitHub's machines build it
   and run its `repixel-cli`.
 - **Code:** `packaging/linux/package.sh`, `packaging/linux/appimage/` and `packaging/linux/test-install.sh`.
-- **Status:** In progress.
+- **Status:** Shipped in 0.8.0.
 
 ## 11. The interface in other languages
 
