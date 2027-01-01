@@ -82,7 +82,8 @@ or gray. DeOldify (MIT) gave even but weak colors.
 - The colors are plausible, not true: a uniform, a car or a flag can get the wrong one.
 - The model sees 768 pixels a side, so a small thing can take the color beside it: in a scan of a family, one child's hand
   took the color of the clothes.
-- Its quality has been measured on a Mac only. On Windows it has run on one card, an NVIDIA RTX 3070 (8 GB): 180–219 s for
-  a 1067 × 1600 picture, loading included. On Linux it has run on one card, an NVIDIA Tesla T4
+- Its quality has been measured on a Mac only. On Windows it has run on one card, an NVIDIA RTX 3070 (8 GB): 19–20 s a
+  picture, 73 s for the first ([measurements](../hardware-support.md#faster-remove-dust-and-scratches-and-colorize-on-windows-2026-12-31)).
+  On Linux it has run on one card, an NVIDIA Tesla T4
   ([measurements](../hardware-support.md#faster-remove-dust-and-scratches-and-colorize-on-linux-2026-12-30)).
 - Results are 8 bits a channel, as all of RePixel's are.

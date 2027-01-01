@@ -166,7 +166,7 @@ same trouble, but their smaller pieces got through. cubecl 0.12.0-pre.4 closes t
 ([measurements](../hardware-support.md#faster-fine-detail-on-windows-2026-12-31)).
 
 **One place decides.** `PcKernels::from_env` picks these kernels on Windows and Linux. Remove dust and scratches and Colorize have
-a switch of their own and use the same convolutions on Linux ([their page](dust-and-scratches.md#faster-on-linux)).
+a switch of their own and use the same convolutions there ([their page](dust-and-scratches.md#faster-on-windows-and-linux)).
 
 ## Not done
 

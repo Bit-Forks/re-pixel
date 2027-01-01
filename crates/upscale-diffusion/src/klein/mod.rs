@@ -7,8 +7,8 @@
 //!   `dust`) or the colours (its `colorize`).
 //! - Two steps from the same noise every time, so a tile always gives the same result.
 //! - The transformer runs on Burn on every computer, from the 4-bit file as it is published (2.5 GB), which the
-//!   graphics card multiplies as it is, or on Linux unpacked a block at a time ([`kernels`]). Off the Mac it takes turns
-//!   with the VAE ([`Turns`]), as Fine detail's does. The VAE is Fine detail's code with this model's weights.
+//!   graphics card multiplies as it is, or on Windows and Linux unpacked a block at a time ([`kernels`]). Off the Mac it
+//!   takes turns with the VAE ([`Turns`]), as Fine detail's does. The VAE is Fine detail's code with this model's weights.
 //! - The model takes its instruction as the output of an 8 GB text model. RePixel only ever gives it one of two, so that
 //!   output, worked out once for each, ships with it ([`Instruction`]) and the text model does not.
 //! - The network is RePixel's own, written from the published architecture. The design and measurements are in
@@ -194,13 +194,13 @@ impl ModelRunner for KleinRunner {
     }
 }
 
-/// The kernels for this computer: [`PcKernels::Fast`] on Linux, the only system they have been measured on with this model.
+/// The kernels for this computer: [`PcKernels::Fast`] on Windows and Linux, where Burn reaches the card through WGSL.
 /// `REPIXEL_DUST_KERNELS` set to `burn` or `fast` overrides it, for comparing.
 fn kernels() -> PcKernels {
     match std::env::var("REPIXEL_DUST_KERNELS").as_deref() {
         Ok("burn") => PcKernels::Burn,
         Ok("fast") => PcKernels::Fast,
-        _ if cfg!(target_os = "linux") => PcKernels::Fast,
+        _ if cfg!(any(windows, target_os = "linux")) => PcKernels::Fast,
         _ => PcKernels::Burn,
     }
 }
