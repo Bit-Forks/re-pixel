@@ -8,7 +8,7 @@ workflow collects. The app's code is the same on every system; only what is here
 |---|---|---|---|
 | macOS (Apple silicon) | [macos/](macos/) | a Mac | `RePixel.app` and `RePixel-<version>-<arch>.dmg` |
 | Windows (x64, ARM64) | [windows/](windows/) | Windows, or GitHub's Windows runners ([packages.yml](../.github/workflows/packages.yml)) | `RePixel-<version>-windows-<arch>.msi` and `…-portable.zip` |
-| Linux (x86_64, aarch64) | [linux/](linux/) | Linux, or GitHub's Ubuntu 22.04 runners ([packages.yml](../.github/workflows/packages.yml)) | `RePixel-<version>-linux-<arch>.tar.gz`, `.deb`, `.rpm` and `.AppImage` |
+| Linux (x86_64, aarch64) | [linux/](linux/) | Linux, or GitHub's Ubuntu 22.04 runners ([packages.yml](../.github/workflows/packages.yml)) | `RePixel-<version>-linux-<arch>.tar.gz`, `.deb`, `.rpm` and `.AppImage`, and `.AppImage.zsync` for its updates |
 
 ## macOS
 
@@ -53,16 +53,22 @@ which have no graphics card.
     file named `repixel-cli`, so scripts work as with the other packages. Anything else opens the window with those files.
   - **FUSE:** the system must have it (`fusermount3` or `fusermount`), as most desktops do; `libfuse2` is not needed. Without it,
     `--appimage-extract-and-run` as the first argument unpacks the file to a temporary folder, runs it and cleans up.
-  - **Nothing is installed**, so there is no menu entry until a tool such as AppImageLauncher or Gear Lever adds it. Each new
-    version is downloaded by hand.
+  - **Nothing is installed**, so there is no menu entry until a tool such as AppImageLauncher or Gear Lever adds it.
+  - **Updates:** RePixel does not look for updates itself; a tool such as AppImageUpdate or AppManager does. The AppImage says where:
+    the latest release on GitHub, and there the `RePixel-*-linux-<arch>.AppImage.zsync` for its own processor. With that file the
+    tool downloads only the parts that changed, which is most of the file when RePixel's code changed: 60 of 64 MB in a test.
+    appimagetool makes it, and the script stops if it did not. The AppImage's own menu
+    entry also has the `X-AppImage-*` lines (name, version, processor, homepage, update address) that some managers read; the other
+    packages do not have them.
   - **The starter:** the program at the front of the file is the AppImage project's type2-runtime. It contains libfuse (LGPL-2.1),
     so its licence texts are inside the AppImage and its source is a download beside it
     ([decision 0010](../docs/decisions/0010-appimage-starter.md)). The build on x86_64 writes that download,
     `RePixel-<version>-appimage-starter-source.tar`, for both processors.
 - `packaging/linux/test-install.sh` installs the `.deb` with apt and the `.rpm` on Fedora (in a container), runs the
   installed `repixel-cli`, checks the menu entry, icon and description are in place, and removes them. It also
-  unpacks the `.tar.gz` and runs it, and runs the AppImage's `repixel-cli` with FUSE, without FUSE, and on Fedora. It does not open
-  the window. CI runs it on every package it builds.
+  unpacks the `.tar.gz` and runs it, and runs the AppImage's `repixel-cli` with FUSE, without FUSE, and on Fedora. It checks that the
+  AppImage's update information names this processor's files and that the `.zsync` was made from this AppImage, but runs no update. It
+  does not open the window. CI runs it on every package it builds.
 - The app's id on Linux is `io.github.juansebsol.repixel`, the Mac app's bundle id. The window tells the desktop it is
   `repixel` (its settings' name), which the menu entry names as `StartupWMClass`.
 - Tested: the window on KDE on Wayland; Photo, Fine detail, Remove dust and scratches and Colorize on an NVIDIA card with
@@ -92,6 +98,9 @@ which have no graphics card.
 
 Keep `RePixel-<version>-appimage-starter-source.tar` on the release for as long as the AppImage is there: the starter's licence asks
 for it.
+
+Every release needs both AppImages and their `.zsync` files, under the same names as before. The AppImages people already have look
+for those names on the latest release, and find no update if they are missing or renamed.
 
 `SHA256SUMS.txt` covers the files GitHub built; the disk image is not in it. The run never changes a release that is
 already published. A draft that is still unpublished is updated when the run is repeated, and the disk image added to it

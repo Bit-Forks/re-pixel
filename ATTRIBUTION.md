@@ -23,7 +23,8 @@ checks its SHA-256. The starter, musl and mimalloc are MIT, squashfuse BSD-2-Cla
 GPL-2.0 (BSD-3-Clause is used). libfuse is LGPL-2.1, and small parts of libgcc are GPL-3.0-or-later WITH GCC-exception-3.1. Those
 two are not on the Craft licence list: [decision 0010](docs/decisions/0010-appimage-starter.md) allows them for this use only. The
 source of all of it is offered beside the AppImage on each release. appimagetool 1.9.1 (MIT), also by the AppImage project, packs the
-AppImage and is not shipped.
+AppImage and is not shipped. Nor is the zsyncmake inside it (zsync 0.6.2 by Colin Phipps, Artistic License 2.0), which makes the
+`.zsync` file beside the AppImage.
 
 **App icon.** `assets/app-icon/repixel.svg` is RePixel's icon: a blue isometric cube with a stair of three white
 pixels on its right face, on a near-black tile. The design is the repository owner's, supplied as a picture on 2026-12-03;

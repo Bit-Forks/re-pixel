@@ -187,9 +187,12 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 - **Built:** `RePixel-<version>-linux-<arch>.AppImage` for x86_64 and aarch64, with the same files as the other packages
   ([what changed](progress/2026-12-30-appimage.md)). `--cli` runs `repixel-cli` from it. The program that starts it contains one
   LGPL library, which has a [decision of its own](decisions/0010-appimage-starter.md).
-- **Not included:** a menu entry (a tool such as AppImageLauncher can add it) and updates: each version is downloaded by hand.
-  An AppImage can carry update information later.
-- **Still needed:** a try of the window on a Linux desktop. GitHub's machines build it and run its `repixel-cli`.
+- **Updates:** asked for on 2027-01-01 in [GitHub #80](https://github.com/juansebsol/re-pixel/issues/80), by the same person. Tools
+  such as AppImageUpdate and AppManager can find a new version and update to it
+  ([what changed](progress/2027-01-01-appimage-updates.md)). RePixel itself does not look for updates.
+- **Not included:** a menu entry (a tool such as AppImageLauncher can add it).
+- **Still needed:** a try of the window on a Linux desktop, and of a real update with one of these tools. GitHub's machines build it
+  and run its `repixel-cli`.
 - **Code:** `packaging/linux/package.sh`, `packaging/linux/appimage/` and `packaging/linux/test-install.sh`.
 - **Status:** In progress.
 
