@@ -8,6 +8,8 @@
 #   RePixel-<version>-linux-<arch>.deb      for Debian, Ubuntu, Mint and others
 #   RePixel-<version>-linux-<arch>.rpm      for Fedora, openSUSE, RHEL and others
 #   RePixel-<version>-linux-<arch>.AppImage one file that runs without installing
+#   RePixel-<version>-linux-<arch>.AppImage.zsync   what update tools read to download only the changed parts of a new
+#                                           AppImage; it goes on every release beside its AppImage
 #   RePixel-<version>-appimage-starter-source.tar   (on x86_64 only, for both processors) the source of the program that
 #                                           starts the AppImage; its licence asks for it wherever the AppImage is offered
 #
@@ -98,7 +100,8 @@ fi
 
 mkdir -p "$dist"
 starter_source="$name-$version-appimage-starter-source.tar"
-rm -f "$dist/$base.tar.gz" "$dist/$base.deb" "$dist/$base.rpm" "$dist/$base.AppImage" "$dist/$starter_source"
+rm -f "$dist/$base.tar.gz" "$dist/$base.deb" "$dist/$base.rpm" "$dist/$base.AppImage" "$dist/$base.AppImage.zsync" \
+  "$dist/$starter_source"
 
 # The .tar.gz: the same layout without /usr, so bin/repixel runs from wherever it is unpacked.
 mkdir -p "$work/tar"
@@ -163,9 +166,29 @@ install -m755 "$here/appimage/AppRun" "$appdir/AppRun"
 cp "$stage/usr/share/applications/$app_id.desktop" "$stage/usr/share/icons/hicolor/256x256/apps/$app_id.png" "$appdir/"
 ln -s "$app_id.png" "$appdir/.DirIcon"
 cp -R "$notices" "$appdir/usr/share/doc/repixel/appimage-starter"
-# appimagetool is an AppImage too: extracting it first lets it run where there is no FUSE, as in CI.
+# What AppImage managers read, in the AppImage's menu entry only. appimagetool checks the entry before it packs.
+homepage="$github/juansebsol/re-pixel"
+cat >>"$appdir/$app_id.desktop" <<KEYS
+X-AppImage-Name=$name
+X-AppImage-Version=$version
+X-AppImage-Arch=$arch
+X-AppImage-Homepage=$homepage
+X-AppImage-UpdateURL=$homepage
+KEYS
+# Where update tools look for a newer version: the .zsync for this processor on the latest GitHub release. Every AppImage
+# already downloaded keeps this line, so a release whose files have other names, or no .zsync, cannot be found by them.
+update_information="gh-releases-zsync|juansebsol|re-pixel|latest|$name-*-linux-$arch.AppImage.zsync"
+# appimagetool is an AppImage too: extracting it first lets it run where there is no FUSE, as in CI. It writes the .zsync
+# into the current directory with the zsyncmake it carries, and only prints a message if it has none.
+zsync="$base.AppImage.zsync"
+rm -f "$zsync"
 ARCH="$arch" APPIMAGE_EXTRACT_AND_RUN=1 "$downloads/$appimagetool" --no-appstream --runtime-file "$downloads/$starter" \
-  "$appdir" "$dist/$base.AppImage"
+  --updateinformation "$update_information" "$appdir" "$dist/$base.AppImage"
+if [[ ! -s "$zsync" ]]; then
+  echo "error: appimagetool did not write $zsync, so nobody could update to this AppImage" >&2
+  exit 1
+fi
+mv "$zsync" "$dist/"
 
 # The starter's source, passed on as it was published. It is the same for both processors, so one build writes it.
 if [[ "$arch" = x86_64 ]]; then

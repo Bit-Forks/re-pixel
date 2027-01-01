@@ -5,7 +5,9 @@
 #   - the .rpm: the same on Fedora, in a container (docker or podman), with dnf;
 #   - the .tar.gz: unpacked, and its repixel-cli runs;
 #   - the .AppImage: its repixel-cli runs without installing, here with FUSE and without it, and on Fedora in a container,
-#     which has no FUSE; the starter's licence texts are inside, and its source is beside it.
+#     which has no FUSE; the starter's licence texts are inside, and its source is beside it. Update tools can find the
+#     next one: its update information names this processor's files, and the .zsync beside it was made from it. No update
+#     is run.
 # It does not open the window: that needs a desktop. CI runs it on every package it builds. It needs sudo for apt, and
 # docker or podman for Fedora.
 #
@@ -83,11 +85,35 @@ ln -s "$appimage" "$scratch/repixel-cli"
 for path in AppRun "$app_id.desktop" "$app_id.png" usr/share/doc/repixel/appimage-starter/{NOTICE,LGPL-2.1}.txt; do
   [[ -s "$scratch/squashfs-root/$path" ]] || { echo "error: the AppImage has no $path" >&2; exit 1; }
 done
+version="$("$appimage" --cli --version)"
+for line in "X-AppImage-Version=${version##* }" "X-AppImage-Arch=$(uname -m)"; do
+  grep -qxF "$line" "$scratch/squashfs-root/$app_id.desktop" || { echo "error: the AppImage's menu entry has no $line" >&2; exit 1; }
+done
 rm -rf "$scratch"
 # package.sh writes the source once, on x86_64. Listed first, since grep -q would cut tar off while it writes.
 if [[ "$appimage" = *-x86_64.AppImage ]]; then
   source_files="$(tar -tf "$(one '*-appimage-starter-source.tar')")"
   grep -q '/fuse-.*\.tar' <<<"$source_files" || { echo "error: the starter's source has no libfuse" >&2; exit 1; }
 fi
+
+echo "==> $(basename "$appimage"): can be updated"
+file="$(basename "$appimage")"
+zsync="$(one '*.AppImage.zsync')"
+update_information="$("$appimage" --appimage-updateinformation)"
+if [[ "$update_information" != "gh-releases-zsync|juansebsol|re-pixel|latest|"*"-$(uname -m).AppImage.zsync" ]]; then
+  echo "error: the AppImage's update information is not for RePixel's releases on $(uname -m): $update_information" >&2
+  exit 1
+fi
+# The last field is the pattern update tools compare with the names of a release's files.
+# shellcheck disable=SC2053
+if [[ "$(basename "$zsync")" != ${update_information##*|} ]]; then
+  echo "error: update tools would not find $(basename "$zsync") with ${update_information##*|}" >&2
+  exit 1
+fi
+# The text at the start of the .zsync, up to its first empty line, says which file it was made from and where that is.
+header="$(sed '/^$/q' "$zsync")"
+for line in "Filename: $file" "URL: $file" "Length: $(stat -c %s "$appimage")" "SHA-1: $(sha1sum <"$appimage" | cut -d ' ' -f 1)"; do
+  grep -qxF "$line" <<<"$header" || { echo "error: $(basename "$zsync") does not fit $file: it has no line $line" >&2; exit 1; }
+done
 
 echo "==> every package ran, and the installed ones were removed"
